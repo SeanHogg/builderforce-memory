@@ -242,6 +242,12 @@
     "tokensOf",
     "volatileTail"
   ],
+  "./idb": [
+    "done",
+    "lazyIdbStore",
+    "openIdbStore",
+    "request"
+  ],
   "./ingest": [
     "BUILTIN_PARSERS",
     "CHUNK_INDEX_FIELD",
@@ -529,6 +535,13 @@
     "validateExtract",
     "verdictOf"
   ],
+  "./knowledge-memory": [
+    "chunkText",
+    "createIndexedDbKnowledgePersistence",
+    "createKnowledgeMemory",
+    "createMemoryKnowledgePersistence",
+    "normalizeText"
+  ],
   "./knowledge/pack": [
     "DEFAULT_PACK_LIMITS",
     "KPACK_CONTENT_TYPE",
@@ -591,22 +604,31 @@
     "EnterpriseRetriever",
     "GROUNDED_SYSTEM_PROMPT",
     "NO_EVIDENCE_ANSWER",
-    "buildGroundedPrompt"
+    "assembleContext",
+    "buildGroundedPrompt",
+    "formatCitationBlock"
   ],
   "./retrieval": [
+    "AUTO_INDEX_THRESHOLD",
     "BM25_DEFAULT_B",
     "BM25_DEFAULT_K1",
+    "BinaryHeap",
     "DEFAULT_HYBRID_TEXT_WEIGHT",
     "DEFAULT_HYBRID_VECTOR_WEIGHT",
     "DEFAULT_INDEX_PARAMS",
     "DENSE_SCORE_QUANTUM",
     "EXACT_PAIR_BUDGET",
     "EXPAND_HOP_DECAY",
+    "HNSW_DEFAULTS",
+    "HnswGraph",
     "HnswIndex",
     "LEXICAL_SCORE_QUANTUM",
+    "LexicalIndex",
     "RRF_DEFAULT_K",
     "Sha256",
     "applyTemporalDecayToScore",
+    "assertVector",
+    "autoIndex",
     "bm25Idf",
     "bm25LengthNorm",
     "bm25RankToScore",
@@ -620,11 +642,21 @@
     "compareIds",
     "compareScoreThenId",
     "cosineSimilarity",
+    "createDenseIndex",
     "createKnowledgeIndex",
+    "decayWeight",
     "denseSearch",
+    "deserializeExactIndex",
+    "deserializeHnswIndex",
+    "deserializeVectorIndex",
+    "dot",
+    "exactIndex",
     "fuseHybridArms",
     "hashDocText",
+    "hashedLevels",
+    "hnswIndex",
     "hybridRetrieve",
+    "hybridRetrieveAsync",
     "hybridScore",
     "jaccardSimilarity",
     "levelOf",
@@ -633,12 +665,15 @@
     "mmrSelect",
     "normalizeHybridWeights",
     "quantizeScore",
+    "rankArms",
+    "rankArmsReranked",
     "reciprocalRankFusion",
     "rrfTerm",
     "sha256",
     "sha256Hex",
     "textMaximalMarginalRelevance",
     "toDecayLambda",
+    "toUnit",
     "tokenize"
   ],
   "./stats": [
@@ -706,6 +741,9 @@
     "resolveRate",
     "toOtlpPayload",
     "toOtlpSpan"
+  ],
+  "./tokens": [
+    "estimateTokens"
   ],
   "./vectorstore": [
     "ACL_FIELD",

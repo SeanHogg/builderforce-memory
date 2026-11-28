@@ -6,22 +6,22 @@
  * honest answer for edge deployments (a Worker, a browser tab, an on-prem box)
  * where standing up a vector database is not on the table.
  *
- * Performance notes, because "in-memory" is not an excuse for O(N) per query:
- *   • The HNSW graph is built ONCE and extended incrementally on upsert. The
- *     shared `denseSearch` helper rebuilds its index per call, which is right for
- *     a one-shot rerank over a candidate set and wrong for a store that is queried
- *     repeatedly — so this adapter owns a persistent index instead.
- *   • Deletes tombstone rather than rebuild; the graph is rebuilt only once
- *     tombstones pass a share of the index, amortising the cost.
- *   • Filtered queries over-fetch from the graph and post-filter, falling back to
- *     an exact scan only when the filter is selective enough that the graph could
- *     not fill `topK`. Correct in both regimes, fast in the common one.
+ * Dense search is the package's ONE dense index (`retrieval/dense`), owned persistently
+ * here because the store is queried repeatedly (the shared `denseSearch` helper rebuilds
+ * per call, which is right for a one-shot rerank and wrong for a store):
+ *   • an exact scan below `annThreshold` vectors, one switch to an HNSW graph at it;
+ *   • deletes tombstone rather than rebuild; the graph compacts only once tombstones pass
+ *     a share of it, amortising the cost;
+ *   • the metadata/ACL filter is applied DURING the search, so a selective filter still
+ *     fills the page — no over-fetch and no fallback scan.
  */
 
 import { bm25Search } from '../retrieval/bm25.js';
-import { HnswIndex, type HnswOptions } from '../retrieval/hnsw.js';
-import { compareScoreThenId, DENSE_SCORE_QUANTUM } from '../retrieval/order.js';
-import { cosineSimilarity } from '../similarity/index.js';
+import { createDenseIndex } from '../retrieval/dense/denseIndex.js';
+import type { HnswOptions } from '../retrieval/dense/hnswOptions.js';
+import type { VectorIndex } from '../retrieval/dense/vectorIndex.js';
+import { hashedLevels } from '../retrieval/hnsw.js';
+import { DENSE_SCORE_QUANTUM } from '../retrieval/order.js';
 import { combineFilters, matchesFilter } from './filter.js';
 import type {
     AccessScope,
@@ -44,12 +44,12 @@ export interface MemoryVectorStoreOptions {
     /** HNSW construction parameters. */
     hnsw?: HnswOptions;
     /**
-     * Over-fetch multiplier for filtered ANN queries — how many graph candidates
-     * to pull per requested result before post-filtering. Default 4.
+     * @deprecated No effect: the filter is applied during the graph search, so there is
+     * nothing to over-fetch. Accepted so existing configuration keeps compiling.
      */
     filterOverfetch?: number;
     /**
-     * Rebuild the graph once tombstoned nodes exceed this share of it. Default 0.2.
+     * Compact the graph once tombstoned nodes exceed this share of it. Default 0.2.
      */
     rebuildTombstoneRatio?: number;
 }
@@ -60,18 +60,15 @@ export class MemoryVectorStore implements VectorStore {
     private readonly _records = new Map<string, VectorRecord>();
     private readonly _annThreshold: number;
     private readonly _hnswOpts: HnswOptions;
-    private readonly _overfetch: number;
     private readonly _rebuildRatio: number;
 
-    private _index: HnswIndex | undefined;
-    /** Ids present in the graph but deleted from the store. */
-    private readonly _tombstones = new Set<string>();
+    /** Created on the first embedded record (its length fixes the dimensions). */
+    private _index: VectorIndex | undefined;
 
     constructor(opts: MemoryVectorStoreOptions = {}) {
         this.name = opts.name ?? 'memory';
         this._annThreshold = Math.max(1, opts.annThreshold ?? 256);
         this._hnswOpts = opts.hnsw ?? {};
-        this._overfetch = Math.max(1, opts.filterOverfetch ?? 4);
         this._rebuildRatio = opts.rebuildTombstoneRatio ?? 0.2;
     }
 
@@ -84,18 +81,11 @@ export class MemoryVectorStore implements VectorStore {
             this._records.set(record.id, record);
             upserted += 1;
 
-            if (!record.vector) continue;
-            // A changed vector under an existing id invalidates its graph node;
-            // tombstone the old one so search cannot return the stale neighbour.
-            if (previous?.vector && this._index?.has(record.id)) {
-                this._tombstones.add(record.id);
-                this._maybeRebuild();
-                continue;
-            }
-            if (this._index && !this._index.has(record.id)) {
-                this._index.add(record.id, record.vector);
-                this._tombstones.delete(record.id);
-            }
+            // The index replaces a changed vector under an existing id (tombstoning the old
+            // node), so search cannot return the stale neighbour; a record that lost its
+            // vector leaves the index.
+            if (record.vector) this._indexFor(record.vector.length).add(record.id, record.vector);
+            else if (previous?.vector) this._index?.remove(record.id);
         }
         return { upserted, skipped: 0 };
     }
@@ -114,9 +104,8 @@ export class MemoryVectorStore implements VectorStore {
         for (const id of ids) {
             if (!this._records.delete(id)) continue;
             removed += 1;
-            if (this._index?.has(id)) this._tombstones.add(id);
+            this._index?.remove(id);
         }
-        this._maybeRebuild();
         return removed;
     }
 
@@ -154,7 +143,6 @@ export class MemoryVectorStore implements VectorStore {
         const scored = this._denseScore(query.vector, topK, filter);
         return scored
             .filter((hit) => hit.score >= minScore)
-            .slice(0, topK)
             .map(({ record, score }) => this._toMatch(record, score, query.includeVectors));
     }
 
@@ -188,32 +176,14 @@ export class MemoryVectorStore implements VectorStore {
         topK: number,
         filter?: MetadataFilter,
     ): Array<{ record: VectorRecord; score: number }> {
-        const embedded = [...this._records.values()].filter((r) => r.vector);
-
-        const exactScan = () => embedded
-            .filter((r) => matchesFilter(r.metadata, filter))
-            .map((r) => ({ record: r, score: cosineSimilarity(vector, r.vector as Float32Array) }))
-            .sort((a, b) => compareScoreThenId(a.score, a.record.id, b.score, b.record.id, DENSE_SCORE_QUANTUM));
-
-        if (embedded.length < this._annThreshold) return exactScan();
-
-        this._ensureIndex(embedded);
-        const index = this._index as HnswIndex;
-        const wanted = filter ? topK * this._overfetch : topK;
-        const hits = index.search(vector, wanted + this._tombstones.size);
-
+        const index = this._index;
+        if (!index) return [];
+        const hits = index.search(vector, topK, (id) => matchesFilter(this._records.get(id)?.metadata, filter));
         const matched: Array<{ record: VectorRecord; score: number }> = [];
         for (const hit of hits) {
-            if (this._tombstones.has(hit.id)) continue;
             const record = this._records.get(hit.id);
-            if (!record || !matchesFilter(record.metadata, filter)) continue;
-            matched.push({ record, score: hit.score });
+            if (record) matched.push({ record, score: hit.score });
         }
-
-        // The graph could not fill the page under this filter — the filter is more
-        // selective than the over-fetch anticipated, so pay for an exact scan
-        // rather than return a short, silently-truncated result set.
-        if (matched.length < topK && filter) return exactScan();
         return matched;
     }
 
@@ -233,19 +203,18 @@ export class MemoryVectorStore implements VectorStore {
         return match;
     }
 
-    private _ensureIndex(embedded: readonly VectorRecord[]): void {
-        if (this._index) return;
-        const index = new HnswIndex(this._hnswOpts);
-        for (const record of embedded) index.add(record.id, record.vector as Float32Array);
-        this._index = index;
-        this._tombstones.clear();
-    }
-
-    private _maybeRebuild(): void {
-        const index = this._index;
-        if (!index || index.size === 0) return;
-        if (this._tombstones.size / index.size < this._rebuildRatio) return;
-        this._index = undefined;
-        this._tombstones.clear();
+    private _indexFor(dimensions: number): VectorIndex {
+        this._index ??= createDenseIndex(dimensions, {
+            index: 'auto',
+            // Exact below `annThreshold` vectors, HNSW at it ('auto' switches ABOVE its threshold).
+            indexThreshold: this._annThreshold - 1,
+            quantum: DENSE_SCORE_QUANTUM,
+            hnsw: {
+                compactRatio: this._rebuildRatio,
+                levelOf: hashedLevels(this._hnswOpts.M),
+                ...this._hnswOpts,
+            },
+        });
+        return this._index;
     }
 }

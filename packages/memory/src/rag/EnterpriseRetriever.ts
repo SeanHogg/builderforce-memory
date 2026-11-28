@@ -25,6 +25,8 @@
 import type { TransformerBridge } from '../bridges/TransformerBridge.js';
 import { reciprocalRankFusion } from '../retrieval/fusion.js';
 import { maximalMarginalRelevance } from '../retrieval/mmr.js';
+import type { ItemReranker } from '../retrieval/rerank.js';
+import { formatCitationBlock } from './assembleContext.js';
 import type { Span, Tracer } from '../telemetry/Tracer.js';
 import {
     SOURCE_ID_FIELD,
@@ -38,11 +40,11 @@ import type {
     VectorStore,
 } from '../vectorstore/types.js';
 
-/** Reranker port — a cross-encoder, an LLM judge, or a hosted rerank endpoint. */
-export type Reranker = (
-    query: string,
-    passages: readonly RetrievedPassage[],
-) => Promise<readonly RetrievedPassage[]>;
+/**
+ * Reranker port — a cross-encoder, an LLM judge, or a hosted rerank endpoint. The package's
+ * ONE reranker shape (`ItemReranker`), applied to passages.
+ */
+export type Reranker<T = RetrievedPassage> = ItemReranker<T>;
 
 export interface RetrievedPassage {
     id: string;
@@ -335,13 +337,13 @@ export const NO_EVIDENCE_ANSWER =
     'No indexed passage matched this question within the caller\'s access scope, ' +
     'so there is nothing to ground an answer in.';
 
-/** Renders passages as a numbered, citable evidence block. */
+/** Renders passages as a numbered, citable evidence block (the ONE citation format: `formatCitationBlock`). */
 export function buildGroundedPrompt(query: string, passages: readonly RetrievedPassage[]): string {
     const evidence = passages
         .map((p, i) => {
             const label = p.title ?? p.sourceId;
             const uri = p.uri ? ` (${p.uri})` : '';
-            return `[${i + 1}] ${label}${uri}\n${p.text}`;
+            return formatCitationBlock(i + 1, `${label}${uri}`, p.text);
         })
         .join('\n\n');
 
