@@ -10,6 +10,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./device": {
+      "types": "./dist/device/index.d.ts",
+      "import": "./dist/device/index.js"
+    },
     "./limbic": {
       "types": "./dist/limbic/affect.d.ts",
       "import": "./dist/limbic/affect.js"

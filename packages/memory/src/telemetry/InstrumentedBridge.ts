@@ -16,7 +16,7 @@
  */
 
 import type { TransformerBridge, BridgeGenerateOptions } from '../bridges/TransformerBridge.js';
-import { estimateTokens } from './pricing.js';
+import { estimateTokens } from '../tokens/index.js';
 import { Tracer, type Span } from './Tracer.js';
 import type { LlmUsage } from './types.js';
 

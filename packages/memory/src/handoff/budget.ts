@@ -6,13 +6,14 @@
  * plus any `tool_calls` payload's JSON length, plus 4 tokens of role/framing overhead.
  */
 
+import { estimateTokens } from '../tokens/index.js';
 import type { HandoffBudgetInput, HandoffMessage, TokenEstimator } from './types.js';
 
 /** Per-message role/framing overhead, in tokens. */
 export const MESSAGE_OVERHEAD_TOKENS = 4;
 
-/** Default estimator — chars/4, rounded up. */
-export const defaultEstimateTokens: TokenEstimator = (text) => Math.ceil(text.length / 4);
+/** Default estimator — the package's one chars/4 heuristic. */
+export const defaultEstimateTokens: TokenEstimator = estimateTokens;
 
 /**
  * The tokens a hand-off may use: the next model's window less the reply reserve and the

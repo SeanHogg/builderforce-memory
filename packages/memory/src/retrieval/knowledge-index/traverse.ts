@@ -11,6 +11,7 @@
  * when it returns a promise, so the non-lean walk never yields.
  */
 
+import { BinaryHeap } from '../dense/binaryHeap.js';
 import { neighboursOf, type CsrGraph } from './csr.js';
 
 export interface GraphScorer {
@@ -30,16 +31,12 @@ export function before(a: GraphCandidate, b: GraphCandidate): boolean {
     return a.score > b.score || (a.score === b.score && a.node < b.node);
 }
 
-/** Inserts `c` into `list`, kept in {@link before} order. */
-export function insertOrdered(list: GraphCandidate[], c: GraphCandidate): void {
-    let lo = 0;
-    let hi = list.length;
-    while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (before(list[mid]!, c)) lo = mid + 1;
-        else hi = mid;
-    }
-    list.splice(lo, 0, c);
+/** The reverse of {@link before}: `a` is worse than `b`. Roots a heap whose top is the worst kept candidate. */
+export const worse = (a: GraphCandidate, b: GraphCandidate): boolean => before(b, a);
+
+/** The heap's candidates, best first. */
+export function bestFirst(heap: BinaryHeap<GraphCandidate>): GraphCandidate[] {
+    return heap.toArray().sort((a, b) => (before(a, b) ? -1 : 1));
 }
 
 /** The scorer's `ensure`, or `undefined` when there is nothing to wait for. */
@@ -73,23 +70,25 @@ export async function searchGraph(graph: CsrGraph, scorer: GraphScorer, ef: numb
 
     const base = graph.layers[0]!;
     const visited = new Set<number>([ep.node]);
-    const frontier: GraphCandidate[] = [ep];
-    const results: GraphCandidate[] = [ep];
-    while (frontier.length > 0) {
-        const cur = frontier.shift()!;
-        if (results.length >= ef && before(results[results.length - 1]!, cur)) break;
+    const frontier = new BinaryHeap<GraphCandidate>(before);
+    const results = new BinaryHeap<GraphCandidate>(worse);
+    frontier.push(ep);
+    results.push(ep);
+    while (frontier.size > 0) {
+        const cur = frontier.pop()!;
+        if (results.size >= ef && before(results.peek()!, cur)) break;
         const fresh = Array.from(neighboursOf(base, cur.node)).filter((node) => !visited.has(node));
         for (const node of fresh) visited.add(node);
         const p = ensure(scorer, fresh);
         if (p) await p;
         for (const node of fresh) {
             const c = { node, score: scorer.score(node) };
-            if (results.length < ef || before(c, results[results.length - 1]!)) {
-                insertOrdered(frontier, c);
-                insertOrdered(results, c);
-                if (results.length > ef) results.pop();
+            if (results.size < ef || before(c, results.peek()!)) {
+                frontier.push(c);
+                results.push(c);
+                if (results.size > ef) results.pop();
             }
         }
     }
-    return results;
+    return bestFirst(results);
 }

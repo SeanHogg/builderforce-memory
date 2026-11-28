@@ -23,7 +23,7 @@
 
 import { chunkText, type ChunkOptions } from '../retrieval/chunk.js';
 import type { Tracer } from '../telemetry/Tracer.js';
-import { estimateTokens } from '../telemetry/pricing.js';
+import { estimateTokens } from '../tokens/index.js';
 import {
     ACL_FIELD,
     ACL_PUBLIC,

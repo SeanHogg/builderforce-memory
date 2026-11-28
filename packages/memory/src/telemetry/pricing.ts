@@ -117,13 +117,8 @@ export function estimateCostUsd(usage: LlmUsage, book: PriceBook = DEFAULT_PRICE
 }
 
 /**
- * Character-based token estimate — the fallback when a provider reports no usage.
- *
- * ~4 characters per token is the standard English approximation. Estimates are
- * flagged (`estimated: true`) all the way through to the metric snapshot so a
- * cost figure never silently mixes measured and guessed numbers.
+ * Character-based token estimate — the fallback when a provider reports no usage. The ONE
+ * heuristic lives in `tokens/index.ts`; estimates are flagged (`estimated: true`) all the way
+ * through to the metric snapshot so a cost figure never silently mixes measured and guessed numbers.
  */
-export function estimateTokens(text: string): number {
-    if (!text) return 0;
-    return Math.max(1, Math.ceil(text.length / 4));
-}
+export { estimateTokens } from '../tokens/index.js';

@@ -10,6 +10,8 @@
  * code never changes meaning while the index lives.
  */
 
+import { toUnit as sharedToUnit } from '../dense/vectorMath.js';
+
 /** Largest code magnitude; symmetric, so -128 is never produced. */
 export const CODE_MAX = 127;
 
@@ -21,15 +23,12 @@ const UNIT_TOLERANCE = 1e-3;
  * L2-normalised vectors; those (|‖v‖² − 1| ≤ 1e-3) are copied as-is, so a
  * last-bit difference between two hosts' embeddings is not amplified by a
  * renormalisation. Anything else is normalised; a zero vector stays zero.
+ *
+ * The shared `toUnit` (`dense/vectorMath.ts`) with this index's tolerance fixed. One
+ * argument, so it is safe to pass to `Array.prototype.map`.
  */
 export function toUnit(v: ArrayLike<number>): Float32Array {
-    let sum = 0;
-    for (let i = 0; i < v.length; i++) sum += v[i]! * v[i]!;
-    const out = Float32Array.from(v);
-    if (sum === 0 || Math.abs(sum - 1) <= UNIT_TOLERANCE) return out;
-    const norm = Math.sqrt(sum);
-    for (let i = 0; i < out.length; i++) out[i] = out[i]! / norm;
-    return out;
+    return sharedToUnit(v, { tolerance: UNIT_TOLERANCE });
 }
 
 /**

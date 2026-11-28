@@ -14,7 +14,8 @@
 
 import { graphNode, type Compacted, type IndexState } from './state.js';
 import { dotInt8 } from './quantize.js';
-import { before, insertOrdered, type GraphCandidate } from './traverse.js';
+import { BinaryHeap } from '../dense/binaryHeap.js';
+import { before, bestFirst, worse, type GraphCandidate } from './traverse.js';
 
 /** The most node pairs `similarPairs` scores in exact mode. */
 export const EXACT_PAIR_BUDGET = 250_000;
@@ -27,18 +28,18 @@ export const PAIR_BLOCK_WINDOW = 32;
 
 /** The best `n` live coded nodes by integer dot product with `qc`, in {@link before} order. */
 export function scanCodes(state: IndexState, c: Compacted, qc: Int8Array, n: number): GraphCandidate[] {
-    const top: GraphCandidate[] = [];
-    if (n <= 0) return top;
+    if (n <= 0) return [];
+    const top = new BinaryHeap<GraphCandidate>(worse);
     for (let node = 0; node < c.ids.length; node++) {
         const code = c.codes[node];
         if (!code || graphNode(state, c.ids[node]!) !== node) continue;
         const cand = { node, score: dotInt8(qc, code) };
-        if (top.length < n || before(cand, top[top.length - 1]!)) {
-            insertOrdered(top, cand);
-            if (top.length > n) top.pop();
+        if (top.size < n || before(cand, top.peek()!)) {
+            top.push(cand);
+            if (top.size > n) top.pop();
         }
     }
-    return top;
+    return bestFirst(top);
 }
 
 /** The dimensions table `t` reads its sign bits from, spread evenly across `dims`. */

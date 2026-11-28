@@ -16,12 +16,22 @@ export interface LexicalHit {
     score: number;
 }
 
+export interface LexicalIndexOptions {
+    /** Splits text into terms, for documents and queries alike. Default: the code-aware {@link codeTokenize}. */
+    tokenize?: (text: string) => string[];
+}
+
 export class LexicalIndex {
     /** term → (doc id → term frequency). */
     private readonly _postings = new Map<string, Map<string, number>>();
     /** doc id → its distinct terms and token count. */
     private readonly _docs = new Map<string, { terms: string[]; len: number }>();
+    private readonly _tokenize: (text: string) => string[];
     private _totalLen = 0;
+
+    constructor(options: LexicalIndexOptions = {}) {
+        this._tokenize = options.tokenize ?? codeTokenize;
+    }
 
     get size(): number {
         return this._docs.size;
@@ -30,7 +40,7 @@ export class LexicalIndex {
     /** Indexes (or re-indexes) one document. */
     set(id: string, text: string): void {
         this.delete(id);
-        const tokens = codeTokenize(text);
+        const tokens = this._tokenize(text);
         const tf = new Map<string, number>();
         for (const t of tokens) tf.set(t, (tf.get(t) ?? 0) + 1);
         for (const [term, f] of tf) {
@@ -54,11 +64,11 @@ export class LexicalIndex {
         this._docs.delete(id);
     }
 
-    /** BM25 hits for `query`, best first ({@link compareHits}), at most `limit`. */
-    search(query: string, limit: number): LexicalHit[] {
+    /** BM25 hits for `query`, best first ({@link compareHits}), at most `limit` (every positive-scoring doc when omitted). */
+    search(query: string, limit?: number): LexicalHit[] {
         const n = this._docs.size;
-        if (n === 0 || limit <= 0) return [];
-        const terms = [...new Set(codeTokenize(query))].sort();
+        if (n === 0 || (limit !== undefined && limit <= 0)) return [];
+        const terms = [...new Set(this._tokenize(query))].sort();
         const avgdl = this._totalLen / n || 1;
         const scores = new Map<string, number>();
         // Terms in sorted order, so each doc's sum is accumulated in the same order everywhere.
@@ -73,6 +83,7 @@ export class LexicalIndex {
         }
         const hits: LexicalHit[] = [];
         for (const [id, score] of scores) if (score > 0) hits.push({ id, score });
-        return hits.sort(compareHits).slice(0, limit);
+        hits.sort(compareHits);
+        return limit === undefined ? hits : hits.slice(0, limit);
     }
 }

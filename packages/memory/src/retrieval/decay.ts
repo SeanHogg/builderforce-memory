@@ -23,6 +23,16 @@ export function calculateTemporalDecayMultiplier(params: { ageInDays: number; ha
     return Math.exp(-lambda * clampedAge);
 }
 
+const DAY_MS = 86_400_000;
+
+/**
+ * The same half-life factor for callers that think in milliseconds: `ageMs` old against a
+ * `halfLifeMs` half-life. 1 for a non-positive / non-finite half-life or age; 0.5 at exactly one half-life.
+ */
+export function decayWeight(ageMs: number, halfLifeMs: number): number {
+    return calculateTemporalDecayMultiplier({ ageInDays: ageMs / DAY_MS, halfLifeDays: halfLifeMs / DAY_MS });
+}
+
 /** `score` decayed for its age. */
 export function applyTemporalDecayToScore(params: { score: number; ageInDays: number; halfLifeDays: number }): number {
     return params.score * calculateTemporalDecayMultiplier(params);

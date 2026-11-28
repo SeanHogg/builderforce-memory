@@ -32,18 +32,26 @@ export {
 } from './weightedFusion.js';
 export type { HybridWeights, HybridArmScores } from './weightedFusion.js';
 
-export { toDecayLambda, calculateTemporalDecayMultiplier, applyTemporalDecayToScore } from './decay.js';
+export { toDecayLambda, calculateTemporalDecayMultiplier, applyTemporalDecayToScore, decayWeight } from './decay.js';
 
-export { hybridRetrieve } from './HybridRetriever.js';
+export { hybridRetrieve, hybridRetrieveAsync } from './HybridRetriever.js';
 export type {
     RetrievalCandidate,
     HybridQuery,
     HybridRetrieveOptions,
     HybridHit,
 } from './HybridRetriever.js';
+export { rankArms, rankArmsReranked } from './hybridRank.js';
+export type { HybridArms, RankedArm, HybridRerankOptions } from './hybridRank.js';
+export type { ItemReranker } from './rerank.js';
+export type { TextEmbedder } from './embedder.js';
 
-export { HnswIndex, denseSearch, levelOf } from './hnsw.js';
+export { HnswIndex, denseSearch, levelOf, hashedLevels } from './hnsw.js';
 export type { HnswOptions, SearchHit, HnswVector, HnswGraphView } from './hnsw.js';
+
+export * from './dense/index.js';
+export { LexicalIndex } from './knowledge-index/lexical.js';
+export type { LexicalHit, LexicalIndexOptions } from './knowledge-index/lexical.js';
 
 export {
     compareHits,

@@ -2,6 +2,10 @@
  * gpu_utils.ts – WebGPU device management and buffer helpers.
  */
 
+import { probeWebGpuAdapter } from '../device/webgpu.js';
+import { requestWebGpuDevice } from '../device/webgpuDevice.js';
+import { watchDeviceLoss } from '../device/deviceLoss.js';
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const _gpu = globalThis as any;
 const UNIFORM: number  = _gpu.GPUBufferUsage?.UNIFORM  ?? 0x40;
@@ -74,41 +78,32 @@ export interface InitWebGPUResult {
 }
 
 export async function initWebGPU(opts: InitWebGPUOptions = {}): Promise<InitWebGPUResult> {
-    if (typeof navigator === 'undefined' || !navigator.gpu) {
+    // The adapter request is the device module's ONE probe (unbounded here: initWebGPU never had a timeout).
+    const probe = await probeWebGpuAdapter({
+        powerPreference: opts.powerPreference ?? 'high-performance',
+        timeoutMs: 0,
+    });
+
+    if (probe.reason === 'webgpu_missing') {
         throw new Error(
             'WebGPU is not available in this environment. ' +
             'Use Chrome 113+, Edge 113+, or Firefox Nightly with WebGPU enabled.'
         );
     }
-
-    const adapter = await navigator.gpu.requestAdapter({
-        powerPreference: opts.powerPreference ?? 'high-performance',
-    });
-
-    if (!adapter) {
+    if (probe.error !== undefined) throw probe.error;
+    if (!probe.adapter) {
         throw new Error('Failed to acquire a GPUAdapter. Your GPU may not support WebGPU.');
     }
 
-    const adapterLimits = adapter.limits;
-    const requested3GB  = 3 * 1024 * 1024 * 1024;
-    const device = await adapter.requestDevice({
-        requiredLimits: {
-            maxBufferSize: Math.min(
-                requested3GB,
-                adapterLimits.maxBufferSize
-            ),
-            maxStorageBufferBindingSize: Math.min(
-                requested3GB,
-                adapterLimits.maxStorageBufferBindingSize
-            ),
-            maxComputeInvocationsPerWorkgroup: Math.min(
-                256,
-                adapterLimits.maxComputeInvocationsPerWorkgroup
-            ),
-        },
+    const adapter = probe.adapter as unknown as GPUAdapter;
+    const requested3GB = 3 * 1024 * 1024 * 1024;
+    const device = await requestWebGpuDevice<GPUDevice>(probe.adapter, {
+        maxBufferSize: requested3GB,
+        maxStorageBufferBindingSize: requested3GB,
+        maxComputeInvocationsPerWorkgroup: 256,
     });
 
-    device.lost.then((info) => {
+    watchDeviceLoss(device, (info) => {
         console.error('WebGPU device lost:', info.message);
     });
 
