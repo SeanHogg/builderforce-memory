@@ -96,7 +96,8 @@ export function rankArms(
 
     // MMR over the weighted top, using whatever vectors we have.
     let orderedIds: string[];
-    if ((opts.rerank ?? true) && queryVector) {
+    const queryVec = queryVector;
+    if ((opts.rerank ?? true) && queryVec) {
         // A generous window so MMR has room to diversify.
         const window = weighted.slice(0, Math.max(take * 4, take));
         const mmrCands = window
@@ -106,7 +107,7 @@ export function rankArms(
             // Relevance is cosine to the query scaled by the same signal factor, so MMR
             // cannot undo the importance/recency weighting (factor 1 when off).
             const reranked = mmrSelect(mmrCands, {
-                relevance: (c) => cosineSimilarity(queryVector, c.vector) * factor.get(c.id)!,
+                relevance: (c) => cosineSimilarity(queryVec, c.vector) * factor.get(c.id)!,
                 similarity: (a, b) => cosineSimilarity(a.vector, b.vector),
                 lambda: opts.mmrLambda ?? 0.7,
                 topK: take,

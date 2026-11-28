@@ -31,6 +31,12 @@ describe('MemoryVectorStore on the shared dense index', () => {
         expect(hits.map((h) => h.id)).toEqual(['r0', 'r10', 'r20', 'r30', 'r40']);
     });
 
+    it('regression: a dense query on a store with no indexed vectors returns nothing', async () => {
+        const store = new MemoryVectorStore();
+        await store.upsert([rec('a', undefined)]);
+        expect(await store.query({ vector: vec(1, 0), topK: 3 })).toEqual([]);
+    });
+
     it('is exact below annThreshold and orders by cosine then id', async () => {
         const store = new MemoryVectorStore({ annThreshold: 100 });
         await store.upsert([rec('z', vec(1, 0)), rec('m', vec(1, 0)), rec('far', vec(0, 1))]);

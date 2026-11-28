@@ -178,7 +178,11 @@ export class MemoryVectorStore implements VectorStore {
     ): Array<{ record: VectorRecord; score: number }> {
         const index = this._index;
         if (!index) return [];
-        const hits = index.search(vector, topK, (id) => matchesFilter(this._records.get(id)?.metadata, filter));
+        const hits = index.search(vector, topK, (id) => {
+            const record = this._records.get(id);
+            // An id with no record is never returned (the index and the record map are kept in step).
+            return record !== undefined && matchesFilter(record.metadata, filter);
+        });
         const matched: Array<{ record: VectorRecord; score: number }> = [];
         for (const hit of hits) {
             const record = this._records.get(hit.id);
