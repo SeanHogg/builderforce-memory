@@ -210,6 +210,7 @@ export type {
 // ── Vector store (port + adapters + tenant/ACL scoping) ───────────────────────
 export {
     MemoryVectorStore,
+    VectorDimensionError,
     RestVectorStore,
     getDialect,
     listDialects,
@@ -229,6 +230,7 @@ export {
 } from './vectorstore/index.js';
 export type {
     MemoryVectorStoreOptions,
+    VectorDimensionReason,
     RestVectorStoreOptions,
     VectorDialect,
     DialectContext,

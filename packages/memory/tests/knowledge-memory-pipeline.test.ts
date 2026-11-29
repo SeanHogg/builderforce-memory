@@ -5,7 +5,8 @@
  */
 
 import { createKnowledgeMemory } from '../src/knowledge-memory/index.js';
-import { hashText } from '../src/ingest/hash.js';
+import { hashText, hashText64 } from '../src/ingest/hash.js';
+import { createMemoryKnowledgePersistence } from '../src/knowledge-memory/persistence.js';
 import { tokenize } from '../src/similarity/index.js';
 import type { TextEmbedder } from '../src/retrieval/embedder.js';
 
@@ -88,8 +89,24 @@ describe('knowledge memory on the shared hybrid pipeline', () => {
     it('regression: persists the shared hashText content hash', async () => {
         const mem = createKnowledgeMemory({ embedder: embedder() });
         await mem.ingest({ id: 'd', text: 'hello   world' });
-        expect(mem.get('d')!.contentHash).toBe(hashText('hello world'));
+        expect(mem.get('d')!.contentHash).toBe(hashText64('hello world'));
         expect(mem.get('d')!.chunks[0]!.hash).toBe(hashText('hello world'));
+    });
+
+    it('regression: a doc persisted with the legacy 16-char hash re-ingests unchanged at the same version', async () => {
+        const persistence = createMemoryKnowledgePersistence();
+        const first = createKnowledgeMemory({ embedder: embedder(), persistence });
+        await first.ingest({ id: 'd', text: 'legacy persisted document' });
+        const stored = (await persistence.load())[0]!;
+        // The webcontainers `contentHash` of this text, as an old store holds it (a literal, not recomputed).
+        expect(stored.contentHash).toBe('c945ce108d5ca0d7');
+
+        const restored = createKnowledgeMemory({ embedder: embedder(), persistence });
+        await restored.load();
+        const r = await restored.ingest({ id: 'd', text: 'legacy persisted document' });
+        expect(r.status).toBe('unchanged');
+        expect(r.version).toBe(1);
+        expect(r.embedded).toBe(0);
     });
 
     it('regression: a re-ingest reuses an unchanged chunk vector by its text, not its hash', async () => {

@@ -20,3 +20,20 @@ export function hashText(text: string): string {
     }
     return hash.toString(16).padStart(8, '0');
 }
+
+/**
+ * Document-level content hash: two independent 32-bit FNV-1a lanes → 16 hex chars. Synchronous and
+ * portable; used for change detection, not security. This is the webcontainers `contentHash` moved in
+ * verbatim, because persisted knowledge documents (IndexedDB `bfwc-memory-knowledge`) carry exactly
+ * these hashes: a different width would re-ingest every unchanged document once.
+ */
+export function hashText64(text: string): string {
+    let a = 0x811c9dc5;
+    let b = 0x01000193 ^ 0x5bd1e995;
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        a = Math.imul(a ^ c, 0x01000193);
+        b = Math.imul(b ^ c, 0x01000193) ^ (b >>> 13);
+    }
+    return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
+}

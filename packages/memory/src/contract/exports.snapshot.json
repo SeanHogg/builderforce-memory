@@ -85,6 +85,7 @@
     "TRAIN_LLM",
     "Tracer",
     "URI_FIELD",
+    "VectorDimensionError",
     "VertexAIBridge",
     "VertexAIEmbedder",
     "WORKFLOW_TEMPLATES",
@@ -743,6 +744,7 @@
     "toOtlpSpan"
   ],
   "./tokens": [
+    "CHARS_PER_TOKEN",
     "estimateTokens"
   ],
   "./vectorstore": [
@@ -752,6 +754,7 @@
     "RestVectorStore",
     "SENSITIVITY_FIELD",
     "TENANT_FIELD",
+    "VectorDimensionError",
     "accessFilter",
     "combineFilters",
     "evermindDialect",

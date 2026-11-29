@@ -4,10 +4,13 @@
  * (`@seanhogg/builderforce-memory/tokens`).
  */
 
+/** ~4 characters per token, the usual English/code budgeting average. */
+export const CHARS_PER_TOKEN = 4;
+
 /**
- * ~4 characters per token, the usual English/code budgeting average. An empty string is
- * 0 tokens; any non-empty string is at least 1 (the ceiling), so no separate floor is needed.
+ * An empty string is 0 tokens; any non-empty string is at least 1 (the ceiling), so no
+ * separate floor is needed.
  */
 export function estimateTokens(text: string): number {
-    return Math.ceil(text.length / 4);
+    return Math.ceil(text.length / CHARS_PER_TOKEN);
 }

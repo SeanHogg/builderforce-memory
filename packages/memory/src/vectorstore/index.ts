@@ -7,6 +7,9 @@
 export { MemoryVectorStore } from './MemoryVectorStore.js';
 export type { MemoryVectorStoreOptions } from './MemoryVectorStore.js';
 
+export { VectorDimensionError } from './errors.js';
+export type { VectorDimensionReason } from './errors.js';
+
 export { RestVectorStore } from './RestVectorStore.js';
 export type { RestVectorStoreOptions } from './RestVectorStore.js';
 

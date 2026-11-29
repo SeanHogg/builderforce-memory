@@ -14,6 +14,13 @@
  *     a share of it, amortising the cost;
  *   • the metadata/ACL filter is applied DURING the search, so a selective filter still
  *     fills the page — no over-fetch and no fallback scan.
+ *
+ * Dimension contract: the first embedded record fixes the dimensions. `upsert` validates the
+ * WHOLE batch first and throws a {@link VectorDimensionError} (wrong length / non-finite
+ * component) before storing or indexing anything, so a rejected batch leaves the store
+ * unchanged. A dense `query` whose vector cannot be compared throws the same error — a
+ * silent empty result would hide an embedder change; a store with no indexed vectors still
+ * returns []. (The store has no telemetry sink, so throwing is the only way to report.)
  */
 
 import { bm25Search } from '../retrieval/bm25.js';
@@ -22,6 +29,7 @@ import type { HnswOptions } from '../retrieval/dense/hnswOptions.js';
 import type { VectorIndex } from '../retrieval/dense/vectorIndex.js';
 import { hashedLevels } from '../retrieval/hnsw.js';
 import { DENSE_SCORE_QUANTUM } from '../retrieval/order.js';
+import { VectorDimensionError } from './errors.js';
 import { combineFilters, matchesFilter } from './filter.js';
 import type {
     AccessScope,
@@ -64,6 +72,7 @@ export class MemoryVectorStore implements VectorStore {
 
     /** Created on the first embedded record (its length fixes the dimensions). */
     private _index: VectorIndex | undefined;
+    private _dimensions: number | undefined;
 
     constructor(opts: MemoryVectorStoreOptions = {}) {
         this.name = opts.name ?? 'memory';
@@ -75,6 +84,8 @@ export class MemoryVectorStore implements VectorStore {
     get size(): number { return this._records.size; }
 
     async upsert(records: readonly VectorRecord[]): Promise<UpsertResult> {
+        // Atomic: the whole batch is checked before anything is stored or indexed.
+        this._validateBatch(records);
         let upserted = 0;
         for (const record of records) {
             const previous = this._records.get(record.id);
@@ -178,6 +189,7 @@ export class MemoryVectorStore implements VectorStore {
     ): Array<{ record: VectorRecord; score: number }> {
         const index = this._index;
         if (!index) return [];
+        this._assertVector(vector);
         const hits = index.search(vector, topK, (id) => {
             const record = this._records.get(id);
             // An id with no record is never returned (the index and the record map are kept in step).
@@ -207,7 +219,26 @@ export class MemoryVectorStore implements VectorStore {
         return match;
     }
 
+    /** Dimensions fixed by the index, or by the first embedded record when none exists yet. */
+    private _validateBatch(records: readonly VectorRecord[]): void {
+        let expected = this._dimensions;
+        for (const record of records) {
+            if (!record.vector) continue;
+            expected ??= record.vector.length;
+            this._assertVector(record.vector, record.id, expected);
+        }
+    }
+
+    private _assertVector(vector: ArrayLike<number>, recordId?: string, expected = this._dimensions): void {
+        if (expected === undefined) return;
+        if (vector.length !== expected) throw new VectorDimensionError(expected, vector.length, 'length', recordId);
+        for (let i = 0; i < expected; i++) {
+            if (!Number.isFinite(vector[i])) throw new VectorDimensionError(expected, vector.length, 'non-finite', recordId);
+        }
+    }
+
     private _indexFor(dimensions: number): VectorIndex {
+        this._dimensions = dimensions;
         this._index ??= createDenseIndex(dimensions, {
             index: 'auto',
             // Exact below `annThreshold` vectors, HNSW at it ('auto' switches ABOVE its threshold).

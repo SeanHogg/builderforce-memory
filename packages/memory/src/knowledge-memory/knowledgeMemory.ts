@@ -12,7 +12,7 @@
  * Engine-free and browser-safe: no `node:*` and no memory-engine import.
  */
 
-import { hashText } from '../ingest/hash.js';
+import { hashText, hashText64 } from '../ingest/hash.js';
 import type { DenseIndexOptions } from '../retrieval/dense/denseIndex.js';
 import type { VectorIndexKind } from '../retrieval/dense/vectorIndex.js';
 import { assembleContext as assemblePassages } from '../rag/assembleContext.js';
@@ -80,7 +80,7 @@ export function createKnowledgeMemory(options: KnowledgeMemoryOptions): Knowledg
 
     async function ingestNow(input: KnowledgeDocument): Promise<IngestResult> {
         const text = normalizeText(input.text);
-        const hash = hashText(text);
+        const hash = hashText64(text);
         const prior = catalog.doc(input.id);
         const kind = input.kind ?? 'business-doc';
         const metaSame =
