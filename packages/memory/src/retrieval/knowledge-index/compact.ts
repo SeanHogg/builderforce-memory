@@ -22,6 +22,7 @@ import { graphNode, modeFor, type DocEntry, type IndexState } from './state.js';
 import type { EmbeddingCache } from './embeddings.js';
 import { fitScale, quantize } from './quantize.js';
 import { buildGraph, EMPTY_GRAPH } from './csr.js';
+import { isFingerprintCurrent } from './fingerprint.js';
 
 /** Float vectors for the docs that have neither a reusable code nor a pending vector. */
 async function vectorsFor(cache: EmbeddingCache, docs: readonly DocEntry[]): Promise<Map<string, Float32Array>> {
@@ -33,7 +34,7 @@ export async function compactState(state: IndexState, embedder: EmbedderPort | u
     // Nothing to code with: exact and lexical need no compaction, and a stored
     // graph of another fingerprint is kept for an embedder that matches it.
     if (!embedder || !cache) return;
-    if (embedder.fingerprint !== state.fingerprint || embedder.dims !== state.dims) {
+    if (!isFingerprintCurrent(state.fingerprint, embedder.fingerprint) || embedder.dims !== state.dims) {
         state.fingerprint = embedder.fingerprint;
         state.dims = embedder.dims;
         state.scale = 0;

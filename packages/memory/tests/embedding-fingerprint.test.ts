@@ -1,0 +1,111 @@
+/**
+ * tests/embedding-fingerprint.test.ts — the ONE embedding-fingerprint policy and the declared
+ * embedder chain: the string format, the stale rule, and the chain as data.
+ */
+
+import {
+    EMBEDDER_CHAIN,
+    EMBEDDING_FINGERPRINT_TAG,
+    declaredEmbedderFingerprint,
+    embedderChainFor,
+    fingerprintStatus,
+    formatEmbeddingFingerprint,
+    isFingerprintCurrent,
+    parseEmbeddingFingerprint,
+    type EmbeddingFingerprint,
+} from '../src/retrieval/knowledge-index/index.js';
+
+const BONSAI_2560: EmbeddingFingerprint = {
+    vendor: 'bfi',
+    model: 'bonsai-4b-q1_0',
+    revision: 'r1',
+    dimension: 2560,
+    pooling: 'last-token',
+    normalised: true,
+};
+
+describe('formatEmbeddingFingerprint / parseEmbeddingFingerprint', () => {
+    it('writes the canonical string and reads it back', () => {
+        const text = formatEmbeddingFingerprint(BONSAI_2560);
+        expect(text).toBe('emb1|bfi|bonsai-4b-q1_0|r1|2560|last-token|l2');
+        expect(text.startsWith(EMBEDDING_FINGERPRINT_TAG)).toBe(true);
+        expect(parseEmbeddingFingerprint(text)).toEqual(BONSAI_2560);
+    });
+
+    it('keeps a vendor model id with "@" and "/" whole', () => {
+        const fp: EmbeddingFingerprint = { vendor: 'cloudflare', model: '@cf/baai/bge-m3', revision: 'r1', dimension: 1024, pooling: 'vendor', normalised: false };
+        expect(parseEmbeddingFingerprint(formatEmbeddingFingerprint(fp))).toEqual(fp);
+    });
+
+    it('refuses a field that would break the format, never guessing', () => {
+        expect(() => formatEmbeddingFingerprint({ ...BONSAI_2560, model: 'a|b' })).toThrow(/model/);
+        expect(() => formatEmbeddingFingerprint({ ...BONSAI_2560, vendor: '' })).toThrow(/vendor/);
+        expect(() => formatEmbeddingFingerprint({ ...BONSAI_2560, dimension: 0 })).toThrow(/dimension/);
+        expect(() => formatEmbeddingFingerprint({ ...BONSAI_2560, dimension: 2.5 })).toThrow(/dimension/);
+        expect(() => formatEmbeddingFingerprint({ ...BONSAI_2560, pooling: 'max' as never })).toThrow(/pooling/);
+    });
+
+    it('reads nothing from a legacy or malformed string', () => {
+        for (const text of ['', 'fake/64', 'Xenova/bge-small-en-v1.5:fp32:cls:abc', 'emb1|bfi|m|r1|0|cls|l2', 'emb1|bfi|m|r1|8|cls|zip', 'emb2|bfi|m|r1|8|cls|l2', 'emb1|bfi|m|r1|8|cls']) {
+            expect(parseEmbeddingFingerprint(text)).toBeUndefined();
+        }
+        expect(parseEmbeddingFingerprint(undefined)).toBeUndefined();
+        expect(parseEmbeddingFingerprint(null)).toBeUndefined();
+    });
+});
+
+describe('fingerprintStatus', () => {
+    const current = formatEmbeddingFingerprint(BONSAI_2560);
+
+    it('is current only for the same fingerprint', () => {
+        expect(fingerprintStatus(current, current)).toBe('current');
+        expect(isFingerprintCurrent(current, current)).toBe(true);
+        // A host's own non-canonical id is still compared by equality.
+        expect(fingerprintStatus('fake/64', 'fake/64')).toBe('current');
+    });
+
+    it('reads a store with no fingerprint as stale', () => {
+        for (const stored of [undefined, null, '']) {
+            expect(fingerprintStatus(stored, current)).toBe('missing');
+            expect(isFingerprintCurrent(stored, current)).toBe(false);
+        }
+        expect(fingerprintStatus(current, '')).toBe('missing');
+    });
+
+    it('tells a legacy fingerprint from a changed canonical one — both stale', () => {
+        expect(fingerprintStatus('fastembed/bge-small-en-v1.5', current)).toBe('legacy');
+        const other = formatEmbeddingFingerprint({ ...BONSAI_2560, revision: 'r2' });
+        expect(fingerprintStatus(other, current)).toBe('changed');
+        expect(isFingerprintCurrent(other, current)).toBe(false);
+        // The same model at another width is another fingerprint.
+        expect(isFingerprintCurrent(formatEmbeddingFingerprint({ ...BONSAI_2560, dimension: 1024 }), current)).toBe(false);
+    });
+});
+
+describe('the declared embedder chain', () => {
+    it('defaults to Bonsai 4B, with the cloud failover declared after it', () => {
+        expect(EMBEDDER_CHAIN.map((link) => link.id)).toEqual(['bonsai', 'cloud-failover']);
+        expect(EMBEDDER_CHAIN[0]).toMatchObject({ engine: 'bfi', model: 'bonsai-4b-q1_0', pooling: 'last-token', normalised: true });
+        expect(EMBEDDER_CHAIN[1]).toMatchObject({ engine: 'workers-ai', vendor: 'cloudflare', dimension: 1024 });
+    });
+
+    it('gives each surface its links in order', () => {
+        expect(embedderChainFor('vscode').map((link) => link.id)).toEqual(['bonsai']);
+        expect(embedderChainFor('agent-runtime').map((link) => link.id)).toEqual(['bonsai']);
+        expect(embedderChainFor('browser').map((link) => link.id)).toEqual(['bonsai']);
+        expect(embedderChainFor('api').map((link) => link.id)).toEqual(['cloud-failover']);
+    });
+
+    it('fingerprints Bonsai at its MEASURED width and the failover at its declared one', () => {
+        const [bonsai, failover] = EMBEDDER_CHAIN as readonly [typeof EMBEDDER_CHAIN[0], typeof EMBEDDER_CHAIN[0]];
+        expect(declaredEmbedderFingerprint(bonsai, 2560)).toBe('emb1|bfi|bonsai-4b-q1_0|r1|2560|last-token|l2');
+        expect(declaredEmbedderFingerprint(failover)).toBe('emb1|cloudflare|@cf/baai/bge-m3|r1|1024|vendor|raw');
+        expect(() => declaredEmbedderFingerprint(bonsai)).toThrow(/no dimension/);
+        expect(() => declaredEmbedderFingerprint(failover, 768)).toThrow(/declared 1024/);
+    });
+
+    it('never gives the two links one fingerprint, so their vectors cannot be mixed', () => {
+        const [bonsai, failover] = EMBEDDER_CHAIN as readonly [typeof EMBEDDER_CHAIN[0], typeof EMBEDDER_CHAIN[0]];
+        expect(isFingerprintCurrent(declaredEmbedderFingerprint(bonsai, 1024), declaredEmbedderFingerprint(failover))).toBe(false);
+    });
+});

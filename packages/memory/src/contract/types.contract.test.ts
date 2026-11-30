@@ -51,6 +51,10 @@ import type {
 import { canonicalDump, ExtractFailed, failuresOf, failureTotal, LocalSnapshotStore, localSnapshotStore, type ExtractorState } from '../knowledge/index.js';
 import type { FileStat, GitHints, HashCache, StatDelta, StatRow, StatSet, isRacy, msToNs, reusedHash } from '../knowledge/index.js';
 import type { elidedResultStub,elideRunResults, RunElisionBudget, TranscriptMessage, windowed } from '../working/index.js';
+import type {
+    EmbedderDeclaration, EmbedderPort, EmbedderSurface, EmbeddingFingerprint, EmbeddingPooling, FingerprintStatus,
+    fingerprintStatus, formatEmbeddingFingerprint, isFingerprintCurrent, parseEmbeddingFingerprint,
+} from '../retrieval/knowledge-index/index.js';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Expect<T extends true> = T;
@@ -519,6 +523,19 @@ export type elideRunResults_signature = Expect<Equal<
 export type RunElisionBudget_keys = Expect<Equal<keyof RunElisionBudget, 'budgetTokens' | 'tailTokens' | 'chunkTokens' | 'minTailMessages' | 'extraTokens'>>;
 export type RunElisionBudget_extraTokens_is_optional = Expect<Equal<IsOptional<RunElisionBudget, 'extraTokens'>, true>>;
 export type elidedResultStub_signature = Expect<Equal<typeof elidedResultStub, (tool: string, target: string | null, chars: number) => string>>;
+
+/* ── embedding fingerprint policy (CIX-G012) ──────────────────────────────────────────────────────────────── */
+// One fingerprint shape for every vector store; the stored form stays a string, so no store's format moves.
+export type EmbeddingFingerprint_keys = Expect<Equal<keyof EmbeddingFingerprint, 'vendor' | 'model' | 'revision' | 'dimension' | 'pooling' | 'normalised'>>;
+export type EmbeddingPooling_values = Expect<Equal<EmbeddingPooling, 'last-token' | 'cls' | 'mean' | 'vendor'>>;
+export type FingerprintStatus_values = Expect<Equal<FingerprintStatus, 'current' | 'missing' | 'legacy' | 'changed'>>;
+export type formatEmbeddingFingerprint_signature = Expect<Equal<typeof formatEmbeddingFingerprint, (fp: EmbeddingFingerprint) => string>>;
+export type parseEmbeddingFingerprint_signature = Expect<Equal<typeof parseEmbeddingFingerprint, (text: string | null | undefined) => EmbeddingFingerprint | undefined>>;
+export type fingerprintStatus_signature = Expect<Equal<typeof fingerprintStatus, (stored: string | null | undefined, current: string | null | undefined) => FingerprintStatus>>;
+export type isFingerprintCurrent_signature = Expect<Equal<typeof isFingerprintCurrent, (stored: string | null | undefined, current: string | null | undefined) => boolean>>;
+export type EmbedderPort_is_string_fingerprint = Expect<Equal<EmbedderPort['fingerprint'], string>>;
+export type EmbedderSurface_values = Expect<Equal<EmbedderSurface, 'vscode' | 'agent-runtime' | 'browser' | 'api'>>;
+export type EmbedderDeclaration_dimension_is_optional = Expect<Equal<IsOptional<EmbedderDeclaration, 'dimension'>, true>>;
 
 describe('type contract', () => {
     it('is enforced by `npm run check:contract-types` (tsc over tsconfig.contract.json), not at run time', () => {

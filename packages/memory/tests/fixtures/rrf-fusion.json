@@ -1,0 +1,12 @@
+{
+  "description": "Shared RRF fixture. memory fusion.ts is the only TypeScript fusion; the native Rust bf-index search.rs (builderforce-inference) mirrors it and its test `rrf_matches_shared_fixture` hard-codes this same case. k=60, ties broken by id ascending, ids unweighted.",
+  "k": 60,
+  "cases": [
+    {
+      "name": "agreement beats single-list, ties fall to id order",
+      "lists": [["1", "2", "3"], ["3", "4"]],
+      "expectedOrder": ["3", "1", "2", "4"],
+      "expectedScores": { "3": 0.03227, "1": 0.01639, "2": 0.01613, "4": 0.01613 }
+    }
+  ]
+}

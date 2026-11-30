@@ -1,5 +1,19 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## Unreleased
+
+### Added — one embedding-fingerprint policy and the declared embedder chain (CIX-G012)
+
+- `formatEmbeddingFingerprint`, `parseEmbeddingFingerprint`, `fingerprintStatus`, `isFingerprintCurrent` and the `EmbeddingFingerprint` / `EmbeddingPooling` / `FingerprintStatus` types (from `./knowledge` and `./retrieval`): the one shape of a fingerprint (`emb1|vendor|model|revision|dimension|pooling|l2|raw`) and the one stale rule. A store whose recorded fingerprint is missing, legacy or different reads as stale and is re-embedded; vectors of two fingerprints are never compared.
+- `EMBEDDER_CHAIN`, `embedderChainFor(surface)`, `declaredEmbedderFingerprint(link, dimension?)` and the `EmbedderDeclaration` / `EmbedderSurface` types: the declared chain as data. The default is Bonsai 4B (`bonsai-4b-q1_0`, last-token pooling, L2-normalised) on the `bfi` engine for the editor, the agent runtime and the browser; the Worker API's failover (Workers AI bge-m3, 1024 dimensions) is a second link with its own fingerprint.
+- The knowledge index (`denseReady`, `compact`) and the knowledge memory (`load`, `ingest`) decide staleness through `isFingerprintCurrent`.
+- No storage format change: the fingerprint stays a string in every stored form. An index or knowledge store written with no fingerprint, or with a legacy one (`Xenova/bge-small-en-v1.5:fp32:cls:…`, `fastembed/bge-small-en-v1.5`), still loads, serves its lexical tier and is re-embedded by `compact()` / re-ingest.
+
+### Added — code chunk records in the knowledge index
+
+- `chunkRecordDocs(file, chunks)`, `chunkRecordDoc(record)`, `chunkRecordId(ref)`, `parseChunkRecordId(id)` and `chunkRecordBody(lines, chunk)` (from `./knowledge` and `./retrieval`): a definition-sized slice of a file's body as an ordinary `IndexDoc`, so the lexical and dense tiers can find code by what it says. No storage format change: a chunk record serializes, digests and re-embeds like any other doc, and an index with no chunk records is byte-identical to before. The ids and text are the shape the code index already wrote, so existing indexes stay valid. The cutting itself stays in `@builderforce/code/chunk`.
+- `codeTokenize` is the one code-aware tokenizer: the cases the native `terms.rs` and the repo map's term mirror pinned are now tests here.
+
 ## 2026.10.91
 
 - Fixed: `tests/knowledge-index.perf.test.ts` used vitest-only `describe.runIf` under Jest; 2026.10.90 never published because of it.

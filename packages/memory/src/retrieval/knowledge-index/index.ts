@@ -165,6 +165,14 @@ export type { EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, Inde
 export { EXACT_PAIR_BUDGET } from './scan.js';
 export { DEFAULT_INDEX_PARAMS } from './state.js';
 export { codeTokenize } from './tokenize.js';
+export { chunkRecordBody, chunkRecordDoc, chunkRecordDocs, chunkRecordId, parseChunkRecordId } from './chunkRecord.js';
+export type { ChunkRecord, ChunkRecordRef } from './chunkRecord.js';
 export { hashDocText } from './digest.js';
+export {
+    EMBEDDING_FINGERPRINT_TAG, fingerprintStatus, formatEmbeddingFingerprint, isFingerprintCurrent, parseEmbeddingFingerprint,
+} from './fingerprint.js';
+export type { EmbeddingFingerprint, EmbeddingPooling, FingerprintStatus } from './fingerprint.js';
+export { EMBEDDER_CHAIN, declaredEmbedderFingerprint, embedderChainFor } from './embedderChain.js';
+export type { EmbedderDeclaration, EmbedderSurface } from './embedderChain.js';
 export { sha256, sha256Hex, Sha256 } from './sha256.js';
 export { EXPAND_HOP_DECAY } from './expand.js';

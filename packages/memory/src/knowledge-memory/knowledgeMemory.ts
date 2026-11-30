@@ -17,6 +17,7 @@ import type { DenseIndexOptions } from '../retrieval/dense/denseIndex.js';
 import type { VectorIndexKind } from '../retrieval/dense/vectorIndex.js';
 import { assembleContext as assemblePassages } from '../rag/assembleContext.js';
 import { toUnit } from '../retrieval/dense/vectorMath.js';
+import { isFingerprintCurrent } from '../retrieval/knowledge-index/fingerprint.js';
 import { estimateTokens } from '../tokens/index.js';
 import { KnowledgeCatalog } from './catalog.js';
 import { embedderSpaceOf } from './embedderSpace.js';
@@ -89,7 +90,7 @@ export function createKnowledgeMemory(options: KnowledgeMemoryOptions): Knowledg
             prior.title === input.title &&
             prior.uri === input.uri &&
             JSON.stringify(prior.metadata) === JSON.stringify(input.metadata ?? {});
-        if (prior && prior.contentHash === hash && prior.fingerprint === fingerprint && metaSame) {
+        if (prior && prior.contentHash === hash && isFingerprintCurrent(prior.fingerprint, fingerprint) && metaSame) {
             return { id: input.id, status: 'unchanged', version: prior.version, chunks: prior.chunks.length, embedded: 0 };
         }
 
@@ -97,7 +98,7 @@ export function createKnowledgeMemory(options: KnowledgeMemoryOptions): Knowledg
         // chunk TEXT, not its 32-bit hash: a hash collision must never reuse another chunk's vector
         // or drop a distinct chunk as a "duplicate".
         const reusable = new Map<string, Float32Array>();
-        if (prior && prior.fingerprint === fingerprint) for (const c of prior.chunks) reusable.set(c.text, c.vector);
+        if (prior && isFingerprintCurrent(prior.fingerprint, fingerprint)) for (const c of prior.chunks) reusable.set(c.text, c.vector);
 
         const seen = new Set<string>();
         const stored: StoredChunk[] = [];
@@ -197,7 +198,7 @@ export function createKnowledgeMemory(options: KnowledgeMemoryOptions): Knowledg
             const stale: string[] = [];
             let restored = 0;
             for (const d of persistence ? await persistence.load() : []) {
-                if (d.fingerprint !== fingerprint || d.chunks.some((chunk) => !space.validVector(chunk.vector))) {
+                if (!isFingerprintCurrent(d.fingerprint, fingerprint) || d.chunks.some((chunk) => !space.validVector(chunk.vector))) {
                     stale.push(d.id);
                     continue;
                 }

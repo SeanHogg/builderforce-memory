@@ -7,6 +7,7 @@
 import type { EmbedderPort, IndexMode, IndexParams, IndexTier } from './types.js';
 import type { CsrGraph } from './csr.js';
 import { LexicalIndex } from './lexical.js';
+import { isFingerprintCurrent } from './fingerprint.js';
 import { foldKey } from './tokenize.js';
 
 export const DEFAULT_INDEX_PARAMS: Readonly<IndexParams> = Object.freeze({
@@ -107,7 +108,7 @@ export function modeFor(params: IndexParams, size: number): IndexMode {
 
 /** Whether `embedder` may produce vectors comparable with the stored ones. */
 export function denseReady(state: IndexState, embedder: EmbedderPort | undefined): embedder is EmbedderPort {
-    return !!embedder && embedder.fingerprint === state.fingerprint && embedder.dims === state.dims;
+    return !!embedder && isFingerprintCurrent(state.fingerprint, embedder.fingerprint) && embedder.dims === state.dims;
 }
 
 /** The tiers a search can run right now. */
