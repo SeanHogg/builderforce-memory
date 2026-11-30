@@ -1,5 +1,11 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.96
+
+### Added — hosted embedder providers on the declared chain
+
+- `HOSTED_EMBEDDER_PROVIDERS`, `hostedEmbedderModel`, `hostedEmbedderLink` and the `HostedEmbedderProvider` type: the opt-in hosted embedding APIs (openai, gemini, voyage) as chain data, with their default models, config prefixes and input caps. A hosted link has its own fingerprint, so a store written by one is re-embedded, never mixed, when the provider or model changes. Hosts no longer name these model ids themselves.
+
 ## 2026.10.95
 
 ### Added — one embedding-fingerprint policy and the declared embedder chain (CIX-G012)
