@@ -26,7 +26,7 @@ export interface EmbedderDeclaration {
     /** The chain link's id — what a host's warm source reports itself as. */
     id: string;
     /** The engine that runs it: `bfi` (our own, native or wasm) or a hosted API. */
-    engine: 'bfi' | 'workers-ai';
+    engine: 'bfi' | 'workers-ai' | 'hosted-api';
     vendor: string;
     model: string;
     /** The embed recipe's revision (text preparation + pooling). Bump it when either changes. */
@@ -70,6 +70,70 @@ const CLOUD_FAILOVER: EmbedderDeclaration = {
 
 /** The chain in order: the default first. */
 export const EMBEDDER_CHAIN: readonly EmbedderDeclaration[] = [BONSAI, CLOUD_FAILOVER];
+
+/** The hosted embedding APIs a user may configure on a host (opt-in; never in {@link EMBEDDER_CHAIN}'s default order). */
+export type HostedEmbedderProvider = 'openai' | 'gemini' | 'voyage';
+
+/**
+ * What the chain knows about each hosted provider: its default model, the prefixes a user's
+ * config may put on a model id (`openai/text-embedding-3-small`), and each model's input cap.
+ * This is where those model ids live. A host's HTTP adapter names none.
+ */
+export const HOSTED_EMBEDDER_PROVIDERS: Readonly<Record<HostedEmbedderProvider, {
+    defaultModel: string;
+    prefixes: readonly string[];
+    maxInputTokens: Readonly<Record<string, number>>;
+}>> = {
+    openai: {
+        defaultModel: 'text-embedding-3-small',
+        prefixes: ['openai/'],
+        maxInputTokens: { 'text-embedding-3-small': 8192, 'text-embedding-3-large': 8192, 'text-embedding-ada-002': 8191 },
+    },
+    gemini: {
+        defaultModel: 'gemini-embedding-001',
+        prefixes: ['models/', 'gemini/', 'google/'],
+        maxInputTokens: { 'text-embedding-004': 2048 },
+    },
+    voyage: {
+        defaultModel: 'voyage-4-large',
+        prefixes: ['voyage/'],
+        maxInputTokens: { 'voyage-3': 32000, 'voyage-3-lite': 16000, 'voyage-code-3': 32000 },
+    },
+};
+
+/** `model` as the provider names it: trimmed, its config prefixes dropped, the default when empty. */
+export function hostedEmbedderModel(provider: HostedEmbedderProvider, model: string | undefined): string {
+    const data = HOSTED_EMBEDDER_PROVIDERS[provider];
+    let name = (model ?? '').trim();
+    for (let stripped = true; stripped;) {
+        stripped = false;
+        for (const prefix of data.prefixes) {
+            if (name.startsWith(prefix)) {
+                name = name.slice(prefix.length);
+                stripped = true;
+            }
+        }
+    }
+    return name || data.defaultModel;
+}
+
+/**
+ * The chain link of a user-configured hosted provider: its own vendor and model, so its
+ * fingerprint is never Bonsai's and a store written by one is re-embedded, not mixed, when
+ * the user changes provider or model. The width is the API's answer, measured by the host.
+ */
+export function hostedEmbedderLink(provider: HostedEmbedderProvider, model?: string): EmbedderDeclaration {
+    return {
+        id: `hosted-${provider}`,
+        engine: 'hosted-api',
+        vendor: provider,
+        model: hostedEmbedderModel(provider, model),
+        revision: 'r1',
+        pooling: 'vendor',
+        normalised: false,
+        surfaces: ['agent-runtime'],
+    };
+}
 
 /** The links a surface runs, in chain order. */
 export function embedderChainFor(surface: EmbedderSurface): readonly EmbedderDeclaration[] {

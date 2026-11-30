@@ -6,8 +6,11 @@
 import {
     EMBEDDER_CHAIN,
     EMBEDDING_FINGERPRINT_TAG,
+    HOSTED_EMBEDDER_PROVIDERS,
     declaredEmbedderFingerprint,
     embedderChainFor,
+    hostedEmbedderLink,
+    hostedEmbedderModel,
     fingerprintStatus,
     formatEmbeddingFingerprint,
     isFingerprintCurrent,
@@ -107,5 +110,28 @@ describe('the declared embedder chain', () => {
     it('never gives the two links one fingerprint, so their vectors cannot be mixed', () => {
         const [bonsai, failover] = EMBEDDER_CHAIN as readonly [typeof EMBEDDER_CHAIN[0], typeof EMBEDDER_CHAIN[0]];
         expect(isFingerprintCurrent(declaredEmbedderFingerprint(bonsai, 1024), declaredEmbedderFingerprint(failover))).toBe(false);
+    });
+});
+
+describe('a user-configured hosted provider is chain data', () => {
+    it('names the provider default and strips config prefixes', () => {
+        expect(hostedEmbedderModel('openai', '')).toBe('text-embedding-3-small');
+        expect(hostedEmbedderModel('openai', ' openai/text-embedding-3-large ')).toBe('text-embedding-3-large');
+        expect(hostedEmbedderModel('gemini', 'models/gemini/gemini-embedding-001')).toBe('gemini-embedding-001');
+        expect(hostedEmbedderModel('voyage', 'voyage/voyage-code-3')).toBe('voyage-code-3');
+        expect(hostedEmbedderModel('voyage', undefined)).toBe('voyage-4-large');
+        expect(HOSTED_EMBEDDER_PROVIDERS.voyage.maxInputTokens['voyage-3']).toBe(32000);
+    });
+
+    it('carries its own fingerprint at the width the API answered, never Bonsai\'s', () => {
+        const link = hostedEmbedderLink('openai', 'text-embedding-3-small');
+        expect(link).toMatchObject({ id: 'hosted-openai', engine: 'hosted-api', vendor: 'openai' });
+        expect(declaredEmbedderFingerprint(link, 1536)).toBe('emb1|openai|text-embedding-3-small|r1|1536|vendor|raw');
+        expect(isFingerprintCurrent(declaredEmbedderFingerprint(EMBEDDER_CHAIN[0]!, 1536), declaredEmbedderFingerprint(link, 1536))).toBe(false);
+    });
+
+    it('regression: it is never part of the default chain, so no surface runs a hosted API unasked', () => {
+        expect(EMBEDDER_CHAIN.some((l) => l.engine === 'hosted-api')).toBe(false);
+        expect(embedderChainFor('agent-runtime').map((l) => l.id)).toEqual(['bonsai']);
     });
 });

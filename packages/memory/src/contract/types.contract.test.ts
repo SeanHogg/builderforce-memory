@@ -52,7 +52,7 @@ import { canonicalDump, ExtractFailed, failuresOf, failureTotal, LocalSnapshotSt
 import type { FileStat, GitHints, HashCache, StatDelta, StatRow, StatSet, isRacy, msToNs, reusedHash } from '../knowledge/index.js';
 import type { elidedResultStub,elideRunResults, RunElisionBudget, TranscriptMessage, windowed } from '../working/index.js';
 import type {
-    EmbedderDeclaration, EmbedderPort, EmbedderSurface, EmbeddingFingerprint, EmbeddingPooling, FingerprintStatus,
+    EmbedderDeclaration, EmbedderPort, EmbedderSurface, HostedEmbedderProvider, EmbeddingFingerprint, EmbeddingPooling, FingerprintStatus,
     fingerprintStatus, formatEmbeddingFingerprint, isFingerprintCurrent, parseEmbeddingFingerprint,
 } from '../retrieval/knowledge-index/index.js';
 
@@ -534,7 +534,8 @@ export type parseEmbeddingFingerprint_signature = Expect<Equal<typeof parseEmbed
 export type fingerprintStatus_signature = Expect<Equal<typeof fingerprintStatus, (stored: string | null | undefined, current: string | null | undefined) => FingerprintStatus>>;
 export type isFingerprintCurrent_signature = Expect<Equal<typeof isFingerprintCurrent, (stored: string | null | undefined, current: string | null | undefined) => boolean>>;
 export type EmbedderPort_is_string_fingerprint = Expect<Equal<EmbedderPort['fingerprint'], string>>;
-export type EmbedderSurface_values = Expect<Equal<EmbedderSurface, 'vscode' | 'agent-runtime' | 'browser' | 'api'>>;
+export type HostedEmbedderProvider_values = Expect<Equal<HostedEmbedderProvider, 'openai' | 'gemini' | 'voyage'>>;
+export type EmbedderSurface_values =Expect<Equal<EmbedderSurface, 'vscode' | 'agent-runtime' | 'browser' | 'api'>>;
 export type EmbedderDeclaration_dimension_is_optional = Expect<Equal<IsOptional<EmbedderDeclaration, 'dimension'>, true>>;
 
 describe('type contract', () => {

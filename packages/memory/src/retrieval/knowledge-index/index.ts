@@ -172,7 +172,9 @@ export {
     EMBEDDING_FINGERPRINT_TAG, fingerprintStatus, formatEmbeddingFingerprint, isFingerprintCurrent, parseEmbeddingFingerprint,
 } from './fingerprint.js';
 export type { EmbeddingFingerprint, EmbeddingPooling, FingerprintStatus } from './fingerprint.js';
-export { EMBEDDER_CHAIN, declaredEmbedderFingerprint, embedderChainFor } from './embedderChain.js';
-export type { EmbedderDeclaration, EmbedderSurface } from './embedderChain.js';
+export {
+    EMBEDDER_CHAIN, HOSTED_EMBEDDER_PROVIDERS, declaredEmbedderFingerprint, embedderChainFor, hostedEmbedderLink, hostedEmbedderModel,
+} from './embedderChain.js';
+export type { EmbedderDeclaration, EmbedderSurface, HostedEmbedderProvider } from './embedderChain.js';
 export { sha256, sha256Hex, Sha256 } from './sha256.js';
 export { EXPAND_HOP_DECAY } from './expand.js';
