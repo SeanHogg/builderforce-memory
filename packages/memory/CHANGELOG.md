@@ -1,6 +1,6 @@
 # Changelog — @seanhogg/builderforce-memory
 
-## Unreleased
+## 2026.10.95
 
 ### Added — one embedding-fingerprint policy and the declared embedder chain (CIX-G012)
 
