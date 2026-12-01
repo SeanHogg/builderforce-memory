@@ -43,8 +43,8 @@ const editsShape = z
         name: z.string().nullable().optional(),
         removed: z.array(z.string()).optional(),
         fixed: z.array(z.string()).optional(),
-        approvals: z.record(z.boolean()).optional(),
-        paramNames: z.record(z.string()).optional(),
+        approvals: z.record(z.string(), z.boolean()).optional(),
+        paramNames: z.record(z.string(), z.string()).optional(),
     })
     .optional()
     .describe("Review edits keyed by recorded step id.");
@@ -125,7 +125,7 @@ export function buildExperienceTools(host: ExperienceHost): MemoryTool[] {
             "episode_save",
             "write",
             "Save a recorded demonstration (an episode: a program, and the UI steps a person took in it). Returns its id. Screenshots belong in <episodesDir>/<id>/.",
-            { episode: z.record(z.unknown()).describe("The episode, in the engine's Episode shape.") },
+            { episode: z.record(z.string(), z.unknown()).describe("The episode, in the engine's Episode shape.") },
             async (args) => fromOp(await saveEpisode(host, args["episode"])),
         ),
         tool("episode_list", "read", "List recorded demonstrations, newest first (summaries only).", {}, async () =>
@@ -189,7 +189,7 @@ export function buildExperienceTools(host: ExperienceHost): MemoryTool[] {
                 routine: z
                     .object({
                         schedule: scheduleShape,
-                        values: z.record(z.string()).default({}),
+                        values: z.record(z.string(), z.string()).default({}),
                         enabled: z.boolean().default(true),
                     })
                     .nullable(),

@@ -69,7 +69,7 @@ test("record → compile → schedule → run → audit, persisted beside memory
   assert.ok((await call("episode_save", { episode: { ...episode(), id: "../escape" } })).error);
   assert.ok((await call("episode_save", { episode: { name: "x", program: "y", steps: [{ id: "a", action: { kind: "hover" } }] } })).error);
 
-  const preview = (await call("skill_preview", { episodeId: "ep1", edits: { name: "Monthly invoice" } })).json;
+  const preview = (await call("skill_preview", { episodeId: "ep1", edits: { name: "Monthly invoice", approvals: { s3: true }, paramNames: { s2: "amount" } } })).json;
   assert.equal(preview.name, "Monthly invoice");
   assert.equal((await call("skill_list")).json.length, 0, "preview does not save");
 

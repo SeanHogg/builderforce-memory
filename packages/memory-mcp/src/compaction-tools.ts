@@ -33,11 +33,10 @@ function renderCompaction(compacted: number, bytesSaved: number, skipped: Compac
 
 /** `memory_restore` input: inline JSON always; a file path only where the host may read its disk. */
 function restoreSchema(allowFile: boolean): z.ZodRawShape {
-    const shape: z.ZodRawShape = {
+    return {
         json: z.string().optional().describe("The export itself, as JSON text (array, or JSON Lines)."),
+        ...(allowFile ? { file: z.string().optional().describe("Path to a JSON export file to restore from.") } : {}),
     };
-    if (allowFile) shape["file"] = z.string().optional().describe("Path to a JSON export file to restore from.");
-    return shape;
 }
 
 /** Write a batch through the backend's batch path when it has one. */
