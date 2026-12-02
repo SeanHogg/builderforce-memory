@@ -1,0 +1,40 @@
+# Dependabot: dependency and action updates.
+#
+# One pnpm workspace (packages/memory-engine, packages/memory, packages/memory-mcp), one root
+# lockfile, so one npm entry at `/`. Security advisories open fix PRs immediately, outside this
+# schedule and the PR limit. Routine patch/minor updates are batched into one weekly PR; majors
+# stay separate. Merging a fix does not publish anything: a release is still a version bump
+# pushed to main (bump memory-engine together with memory).
+
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    # Without this, every push to main re-runs CI on every open Dependabot PR.
+    # Comment "@dependabot rebase" on a PR to rebase it.
+    rebase-strategy: disabled
+    groups:
+      npm-minor-patch:
+        patterns: ['*']
+        update-types: [minor, patch]
+    commit-message:
+      prefix: 'deps'
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    rebase-strategy: disabled
+    groups:
+      actions:
+        patterns: ['*']
+        update-types: [minor, patch]
+    commit-message:
+      prefix: 'ci(deps)'
