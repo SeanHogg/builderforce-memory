@@ -1,18 +1,58 @@
+# Releases publish automatically on every push to main whose package versions are not yet on npm.
+# To release: bump the version in the packages' package.json and merge to main. CI publishes the
+# packages, then creates and pushes the annotated tag `v<packages/memory version>` itself — no human
+# tag push. (Tags pushed with GITHUB_TOKEN do not trigger workflows, which is intended: one flow only.)
 name: Release
 
 on:
   push:
-    tags:
-      - "v*"
-  # Re-run a release from its tag with the CURRENT workflow (a re-run of a failed
-  # run replays the workflow file as it was at the tag).
+    branches: [main]
+  # Re-run a release with the CURRENT workflow; idempotent (published versions are skipped).
   workflow_dispatch:
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  publish:
+  # Cheap gate (no install/build): is any package version missing from npm? The Publish step's own
+  # per-package check stays the idempotent guard; this only decides whether to spend a build.
+  detect:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      publish: ${{ steps.detect.outputs.publish }}
+      version: ${{ steps.detect.outputs.version }}
+      mcp: ${{ steps.detect.outputs.mcp }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Is any package version unpublished
+        id: detect
+        run: |
+          publish=false
+          mcp=false
+          for dir in packages/memory-engine packages/memory packages/memory-mcp; do
+            name=$(node -p "require('./$dir/package.json').name")
+            version=$(node -p "require('./$dir/package.json').version")
+            if [ "$(npm view "$name@$version" version 2>/dev/null)" != "$version" ]; then
+              echo "$name@$version is not on npm"
+              publish=true
+              # The MCP Registry rejects a re-publish of an existing version, so only a fresh mcp version goes.
+              [ "$dir" = "packages/memory-mcp" ] && mcp=true
+            fi
+          done
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "mcp=$mcp" >> "$GITHUB_OUTPUT"
+          echo "version=$(node -p "require('./packages/memory/package.json').version")" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: detect
+    if: ${{ needs.detect.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
       id-token: write
     steps:
       - uses: actions/checkout@v7
@@ -63,6 +103,20 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+      # CI owns the release tag. Skipped if it already exists on origin.
+      - name: Tag the release
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$VERSION")" ]; then
+            echo "v$VERSION already exists on origin — skipping"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "v$VERSION" -m "v$VERSION" "${{ github.sha }}"
+            git push origin "refs/tags/v$VERSION"
+          fi
+
       # ── MCP Registry (registry.modelcontextprotocol.io) ──────────────────
       # The registry hosts metadata only and validates that the npm package is
       # already live, so this runs AFTER the npm publish above. OIDC auth means
@@ -72,6 +126,7 @@ jobs:
       # fresh publish by up to a few minutes — publishing at once failed with a
       # 404 on two releases running. Wait until npm serves it.
       - name: Wait for npm to serve the new version
+        if: ${{ needs.detect.outputs.mcp == 'true' }}
         working-directory: packages/memory-mcp
         run: |
           name=$(node -p "require('./package.json').name")
@@ -85,10 +140,12 @@ jobs:
           echo "::error::npm still does not serve $name@$version after 10 minutes"; exit 1
 
       - name: Install mcp-publisher
+        if: ${{ needs.detect.outputs.mcp == 'true' }}
         run: |
           curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
 
       - name: Publish to the MCP Registry
+        if: ${{ needs.detect.outputs.mcp == 'true' }}
         working-directory: packages/memory-mcp
         run: |
           ../../mcp-publisher login github-oidc
