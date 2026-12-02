@@ -144,7 +144,7 @@
     "@seanhogg/builderforce-memory-engine": "workspace:^"
   },
   "devDependencies": {
-    "@jest/globals": "^29.7.0",
+    "@jest/globals": "^30.5.2",
     "@types/jest": "^29.5.0",
     "@typescript-eslint/eslint-plugin": "^8.72.1",
     "@typescript-eslint/parser": "^8.72.1",
