@@ -102,6 +102,12 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
         return this._state.docs.has(id);
     }
 
+    ids(prefix = ''): string[] {
+        const out: string[] = [];
+        for (const id of this._state.docs.keys()) if (id.startsWith(prefix)) out.push(id);
+        return out.sort();
+    }
+
     size(): number {
         return this._state.docs.size;
     }
@@ -143,6 +149,8 @@ export interface KnowledgeIndexStorage {
 
 /** The concrete index type: the contract plus diagnostics. */
 export type DeterministicKnowledgeIndexType = KnowledgeIndex & {
+    /** The shipped index always lists its ids (the contract's `ids` is optional for hosts' own indexes). */
+    ids(prefix?: string): string[];
     denseCandidates(q: string, n: number): Promise<string[]>;
     storage(): KnowledgeIndexStorage;
 };

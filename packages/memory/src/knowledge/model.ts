@@ -183,9 +183,13 @@ export interface KnowledgePack {
     findings?: FindingRule[];
     judgement?: JudgementSpec;
     analyzers?: AnalyzerPort;
+    /**
+     * The version of this pack's analyzer implementation. Part of the analysis-reuse identity: a changed analyzer must not be skipped as
+     * "unchanged". Absent: the pack id plus the engine's own analysis constant (analysisReuse.ts).
+     */
+    analyzerVersion?: string;
 }
 
-export interface StoredFact {
     /** project_facts.key — judgement nodes use `ent:<pack>:<name>` / `claim:<hash>` namespaces. */
     key: string;
     content: string;
@@ -246,9 +250,26 @@ export interface KnowledgeStore {
     write(batch: { scope: ScopeRecord; facts: StoredFact[]; relations: StoredRelation[] }): Promise<void>;
     /** Marks model facts/relations judged from `sourceRef` at a hash other than `currentHash` stale. */
     markStale(scope: Scope, sourceRef: NodeRef, currentHash: string): Promise<void>;
+    /**
+     * The root-relative path of every source the store holds a key for (relations, fact anchors, extract references), by key
+     * alone: no body is loaded. The plan diffs it against the fresh listing, so knowledge of a path that no longer exists is retired.
+     */
+    sourcePaths?(scope: Scope): Promise<string[]>;
+    /**
+     * Forgets everything held for sources that no longer exist: the relations touching them, the model facts only they anchor
+     * (other facts lose just that anchor), their extract references and the bodies nothing else needs. Called by the review's retire.
+     */
+    dropSources?(scope: Scope, paths: readonly string[]): Promise<void>;
     /** Extracted output cache, by content hash (never knowledge — perception). */
     getExtracted?(hash: string): Promise<Extracted[] | undefined>;
     putExtracted?(hash: string, extracted: Extracted[]): Promise<void>;
+    /**
+     * How the extract cache stands to `sourceRef` at `hash`, by key alone (no body loaded or retained): `current` (nothing to write),
+     * `held` (its previous body: {@link markExtractedCurrent} makes it current again) or `absent`. Optional: without it a review calls `putExtracted`.
+     */
+    hasExtracted?(hash: string, sourceRef: string): Promise<'current' | 'held' | 'absent'>;
+    /** Records the held body at `hash` as `sourceRef`'s current one with no body write. Optional; used with `hasExtracted` answering `held`. */
+    markExtractedCurrent?(hash: string, sourceRef: string): Promise<void>;
     /**
      * A hint that `getExtracted` is about to be asked for these hashes, so a remote store can fetch
      * them in bulk; afterwards `getExtracted` for a preloaded hash is answered without a round trip.
@@ -458,5 +479,5 @@ export interface Trace {
 export type { IndexDoc };
 /** The review's ports and reports live beside it (reviewModel.ts); re-exported so one import serves. */
 export type {
-    DirectorySource, ReviewPlan, ReviewProgress, ReviewReport, ReviewArgs,
+    DirectorySource, ListingGap, ListingReport, ReviewPlan, ReviewProgress, ReviewReport, ReviewArgs,
 } from './reviewModel.js';

@@ -10,9 +10,12 @@
 import type { AnalyzerProgress, Extracted } from './model.js';
 import type { ReviewContext } from './reviewContext.js';
 import { reasonOf } from './reviewRunModel.js';
+import { analysisIdentity, analysisReusable } from './analysisReuse.js';
 
 /** The `path` an analyzer failure is recorded under. */
 export const analyzerFailurePath = (packId: string): string => `analyzer:${packId}`;
+/** The `path` of the one step a reused analysis records (outcome `cached`, reason `reused`). */
+const analyzerReusedPath = 'analyzer:*';
 
 /**
  * Runs the analyzers and stores what they extracted. Each pack's latest count is summed; only `done` is monotonic. The caller
@@ -20,6 +23,15 @@ export const analyzerFailurePath = (packId: string): string => `analyzer:${packI
  */
 export async function runAnalyzers(c: ReviewContext): Promise<void> {
     const { packs, signal } = c.args;
+    // An unchanged tree under an unchanged identity (analysisReuse.ts): no analyzer runs, no extract is written, the row closes at once.
+    const identity = analysisIdentity(c);
+    if (await analysisReusable(c, identity)) {
+        c.report.analysisReused = true;
+        c.analysisStamp = identity!;
+        c.args.onStep?.({ path: analyzerReusedPath, phase: 'analyse', ms: 0, outcome: 'cached', reason: 'reused' });
+        c.progress({ phase: 'analyse', done: 1, total: 1 });
+        return;
+    }
     const latest = new Map<number, AnalyzerProgress>();
     const sum = () => {
         let done = 0; let total = 0;
@@ -51,13 +63,27 @@ export async function runAnalyzers(c: ReviewContext): Promise<void> {
     // Close the row whatever the analyzers reported (none, short, or a throw).
     const closing = Math.max(1, sum().total);
     c.progress({ phase: 'analyse', done: closing, total: closing });
+    // Stamped (once the run is durable) only when every analyzer finished: a failed one is analysed again next review.
+    if (identity) c.analysisStamp = c.report.analyzerStatus?.length ? null : identity;
     return storeAnalysed(c, analysed);
 }
 
+/**
+ * Writes only the outputs the store does not hold: an extract is named by its content hash, so a row already there is the same row.
+ * The check is by KEY (`hasExtracted`: no body loaded, none retained); a store without it is simply written to. A held row that is
+ * only the source's previous body (a revert A→B→A) is made current again, never left behind the newer one.
+ */
 async function storeAnalysed(c: ReviewContext, analysed: readonly Extracted[][]): Promise<void> {
+    const { store } = c.args;
     for (const packResults of analysed) {
         for (const ex of packResults) {
-            await c.args.store.putExtracted?.(ex.sourceHash, [ex]);
+            const standing = await store.hasExtracted?.(ex.sourceHash, ex.sourceRef);
+            if (standing === 'current') continue;
+            if (standing === 'held' && store.markExtractedCurrent) {
+                await store.markExtractedCurrent(ex.sourceHash, ex.sourceRef);
+                continue;
+            }
+            await store.putExtracted?.(ex.sourceHash, [ex]);
             c.report.extracted += 1;
         }
     }

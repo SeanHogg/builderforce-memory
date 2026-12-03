@@ -37,6 +37,22 @@ export interface DirectorySource {
      * anything else keeps the default. For slow transforming reads such as document extraction.
      */
     readTimeoutMs?(path: string): number | undefined;
+    /**
+     * What the LAST `list()` walk could not see: unreadable folders, files whose stat/hash failed, a cap hit. Asked after the listing
+     * ends. The plan retires no stray the listing may merely have missed: with `incomplete` it retires none, and it never retires a
+     * path under a gap. Optional: a source without it is taken as complete (as before).
+     */
+    listingReport?(): ListingReport;
+}
+
+/** A place a walk could not see (a folder, or a file whose stat/hash failed) and why. */
+export interface ListingGap { path: string; reason: string }
+
+/** What a walk left out by failure, not by rule. */
+export interface ListingReport {
+    /** The walk stopped before the end (a cap) or a gap was recorded: the listing is not the whole root. */
+    incomplete: boolean;
+    skippedFolders: ListingGap[];
 }
 
 export interface ReviewPlan {
@@ -105,6 +121,19 @@ export interface ReviewReport {
      * `not_comparable` (reason `analyzer-failed:<tool>`) rather than resolving them.
      */
     analyzerStatus?: Array<{ id: string; status: 'failed' | 'not_measured'; reason?: string }>;
+    /**
+     * The tree was unchanged since the analyzers last finished cleanly (same plan Merkle root, layers and measurement): no analyzer ran
+     * and no extract was written, the stored outputs stand (AE-G077 Phase 3, analysisReuse.ts). A host keeps what it last measured of the
+     * analysis (edge counts, the systems' reads) instead of replacing it with this run's absence of one.
+     */
+    analysisReused?: true;
+    /**
+     * The identity this run stamped for its analyzers (analysisReuse.ts), set once the stamp is saved. A host records "indexed at this
+     * identity" only after ITS index/systems work succeeds, and re-does that work on a reused run whose record differs.
+     */
+    analysisIdentity?: string;
+    /** Every path this run retired (manifest-removed and strays): a host drops its own derived rows (index cards) for them. */
+    retiredPaths?: string[];
     /** Judging was stopped for this run after consecutive provider failures (A10 rule 9); the files stay owed. */
     judgeStopped?: string;
     aborted: boolean;
@@ -133,6 +162,18 @@ export interface ReviewArgs {
     measured?: MeasuredWith;
     /** *Continue*: the plan the person confirmed. Reused without a re-walk; `changed` is re-read from the manifest. */
     plan?: PlanDetail;
+    /**
+     * Source paths a run with NO `plan` keeps although no listing names them (the analyzers' recorded sources; see `PlanOptions.keepPaths`).
+     * With no plan the review plans for itself with its `store`, so the stray paths the store holds keys for are retired too (`removed`);
+     * these are the paths it must not treat as strays. Ignored with `plan` (that plan was made with its own).
+     */
+    keepPaths?: ReadonlySet<string>;
+    /**
+     * Opt in to retiring strays (paths the store holds keys for that no listing names) when the run plans for itself. Strays are
+     * retired only with this or `keepPaths` given: a caller that passes neither (an older host that cannot name the analyzers'
+     * recorded sources) retires none. Ignored with `plan`.
+     */
+    retireStrays?: true;
     /** *Re-review all*: every file is reviewed whatever its hash (see `PlanOptions.force`). Ignored with `plan`. */
     force?: boolean;
     /**

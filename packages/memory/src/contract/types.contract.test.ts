@@ -12,6 +12,7 @@
  */
 
 import type { ParsedSection, SourceDocument } from '../ingest/types.js';
+import type { KnowledgeIndex } from '../retrieval/knowledge-index/types.js';
 import type { changedPaths, contentHash, CONTENT_HASH_RULE, merkleTree, MerkleEntry, MerkleOptions, MerkleTree, PlanDetail, ReviewPlan } from '../knowledge/index.js';
 import type { BASELINE_CONTENT_HASH_RULE, canonicalListing, contentHashRuleOf, ListingSkipReason } from '../knowledge/index.js';
 import type {
@@ -21,7 +22,7 @@ import type {
     RowChange, RowPersistence, CallSite, SymbolEdgeKind,
 } from '../knowledge/index.js';
 import type { dedupeSymbolEdges } from '../knowledge/index.js';
-import type { PlannedFile } from '../knowledge/index.js';
+import type { PlannedFile, ListingReport } from '../knowledge/index.js';
 import type { ExtractFileArgs, PlanOptions, ReviewArgs, refreshPlan } from '../knowledge/index.js';
 import type { IngestManifest } from '../ingest/types.js';
 import type {
@@ -91,7 +92,9 @@ export type ReviewReport_counters = Expect<Equal<
     Pick<ReviewReport, 'extracted' | 'judged' | 'unjudged' | 'readErrors' | 'extractErrors' | 'aborted' | 'digest' | 'durationMs'>,
     { extracted: number; judged: number; unjudged: number; readErrors: number; extractErrors: number; aborted: boolean; digest: string; durationMs: number }
 >>;
-export type ReviewFailure_shape = Expect<Equal<ReviewFailure, { path: string; phase: ReviewPhase; reason: string; kind?: 'file' | 'analyzer' }>>;
+// An unchanged tree under an unchanged analyzer identity ran no analyzer and wrote no extract (AE-G077 Phase 3, analysisReuse.ts).
+export type ReviewReport_analysisReused = Expect<Equal<Pick<ReviewReport, 'analysisReused'>, { analysisReused?: true }>>;
+export type ReviewFailure_shape =Expect<Equal<ReviewFailure, { path: string; phase: ReviewPhase; reason: string; kind?: 'file' | 'analyzer' }>>;
 
 /* ── ReviewRun: failures are CHUNKS, read through failuresOf / failureTotal ─────────────────────────────────── */
 export type ReviewRun_failures_are_chunks = Expect<Equal<ReviewRun['failures'], readonly (readonly ReviewFailure[])[]>>;
@@ -152,7 +155,9 @@ export type ExtractorState_extractorKey = Expect<Equal<Pick<ExtractorState, 'ext
 export type Extracted_extractorKey = Expect<Equal<Pick<Extracted, 'extractorKey'>, { extractorKey?: string }>>;
 export type ExtractFileArgs_extractorKey = Expect<Equal<Pick<ExtractFileArgs, 'extractorKey'>, { extractorKey?: string }>>;
 export type PlanOptions_extractorKey = Expect<Equal<Pick<PlanOptions, 'extractorKey'>, { extractorKey?: string }>>;
-export type ReviewArgs_extractorKey = Expect<Equal<Pick<ReviewArgs, 'extractorKey'>, { extractorKey?: string }>>;
+// AE-G077 (Phase 2): a review with no plan plans with its store; these paths are never retired as strays.
+export type ReviewArgs_keepPaths = Expect<Equal<Pick<ReviewArgs, 'keepPaths'>, { keepPaths?: ReadonlySet<string> }>>;
+export type ReviewArgs_extractorKey =Expect<Equal<Pick<ReviewArgs, 'extractorKey'>, { extractorKey?: string }>>;
 export type refreshPlan_signature = Expect<Equal<
     Parameters<typeof refreshPlan>, [detail: PlanDetail, manifest: IngestManifest, extractorKey?: string]
 >>;
@@ -193,8 +198,23 @@ export type DirectorySource_readTimeoutMs = Expect<Equal<DirectorySource['readTi
 /* ── KnowledgeStore: the port hosts implement ──────────────────────────────────────────────────────────────── */
 export type KnowledgeStore_methods = Expect<Equal<
     keyof KnowledgeStore,
-    'scopes' | 'facts' | 'relations' | 'write' | 'markStale' | 'getExtracted' | 'putExtracted' | 'preloadExtracted' | 'markRecheck' | 'recheckHashes' | 'clearRecheck' | 'hasRecheck' | 'batched'
+    'scopes' | 'facts' | 'relations' | 'write' | 'markStale' | 'sourcePaths' | 'dropSources' | 'getExtracted' | 'putExtracted' | 'hasExtracted' | 'markExtractedCurrent' | 'preloadExtracted' | 'markRecheck' | 'recheckHashes' | 'clearRecheck' | 'hasRecheck' | 'batched'
 >>;
+// AE-G077 (Phase 3): the key-only extract check and the ref-only "current" update are optional (MINOR release).
+export type KnowledgeStore_extract_check_optional = Expect<Equal<[IsOptional<KnowledgeStore, 'hasExtracted'>, IsOptional<KnowledgeStore, 'markExtractedCurrent'>], [true, true]>>;
+// AE-G077: the walk's report, the opt-in to stray retirement, the stamped identity and the retired paths are all optional additions.
+export type DirectorySource_listingReport = Expect<Equal<DirectorySource['listingReport'], (() => ListingReport) | undefined>>;
+export type ReviewArgs_retireStrays = Expect<Equal<ReviewArgs['retireStrays'], true | undefined>>;
+export type ReviewReport_retiredPaths = Expect<Equal<ReviewReport['retiredPaths'], string[] | undefined>>;
+export type ReviewReport_analysisIdentity = Expect<Equal<ReviewReport['analysisIdentity'], string | undefined>>;
+// AE-G077 (Phase 2): the retire-on-listing pair, both optional, so a host store without them is still a KnowledgeStore.
+export type KnowledgeStore_retire_methods = Expect<Equal<[IsOptional<KnowledgeStore, 'sourcePaths'>, IsOptional<KnowledgeStore, 'dropSources'>], [true, true]>>;
+export type KnowledgeStore_retire_signatures = Expect<Equal<
+    Pick<KnowledgeStore, 'sourcePaths' | 'dropSources'>,
+    { sourcePaths?(scope: { rootId: string }): Promise<string[]>; dropSources?(scope: { rootId: string }, paths: readonly string[]): Promise<void> }
+>>;
+// The index lists its ids (by prefix, ids only) so a host retires every card under a deleted path. OPTIONAL: a host's own index may not list them (MINOR release).
+export type KnowledgeIndex_ids = Expect<Equal<KnowledgeIndex['ids'], ((prefix?: string) => string[]) | undefined>>;
 export type KnowledgeStore_optional_methods = Expect<Equal<
     [IsOptional<KnowledgeStore, 'getExtracted'>, IsOptional<KnowledgeStore, 'putExtracted'>, IsOptional<KnowledgeStore, 'preloadExtracted'>, IsOptional<KnowledgeStore, 'batched'>,
         IsOptional<KnowledgeStore, 'markRecheck'>, IsOptional<KnowledgeStore, 'recheckHashes'>, IsOptional<KnowledgeStore, 'clearRecheck'>, IsOptional<KnowledgeStore, 'hasRecheck'>],
@@ -238,7 +258,7 @@ export const batchedHostStore = {
 export type LocalSnapshotStore_is_a_KnowledgeStore = Expect<Equal<LocalSnapshotStore extends KnowledgeStore ? true : false, true>>;
 export type LocalSnapshotStore_public_methods = Expect<Equal<
     keyof LocalSnapshotStore,
-    'batched' | 'scopes' | 'facts' | 'relations' | 'write' | 'markStale' | 'getExtracted' | 'extractedEntries' | 'preloadExtracted' | 'releaseExtracted' | 'putExtracted' | 'markRecheck' | 'recheckHashes' | 'clearRecheck' | 'hasRecheck'
+    'batched' | 'scopes' | 'facts' | 'relations' | 'write' | 'markStale' | 'sourcePaths' | 'dropSources' | 'getExtracted' | 'extractedEntries' | 'preloadExtracted' | 'releaseExtracted' | 'putExtracted' | 'markRecheck' | 'recheckHashes' | 'clearRecheck' | 'hasRecheck'
 >>;
 export type LocalSnapshotStore_extractedEntries = Expect<Equal<LocalSnapshotStore['extractedEntries'], () => Promise<Record<string, Extracted[]>>>>;
 export type LocalSnapshotStore_releaseExtracted = Expect<Equal<LocalSnapshotStore['releaseExtracted'], () => Promise<boolean>>>;

@@ -78,17 +78,35 @@ export class ExtractRefs {
             removeFrom(this.owners, id, hash);
         }
         touched.add(hash);
-        for (const id of claims) {
-            for (const other of [...(this.owners.get(id) ?? [])]) {
-                if (other === hash) continue;
-                removeFrom(this.live, other, id);
-                this.setPrevious(id, other, touched);
-                touched.add(other);
-            }
-            this.owners.set(id, new Set([hash]));
-            addTo(this.live, hash, id);
-        }
+        for (const id of claims) this.makeCurrent(hash, id, touched);
         return [...touched].filter((h) => h !== hash && !this.kept(h));
+    }
+
+    /** How `hash` stands to `sourceRef`, by key alone (no body): current for it, only its previous body (a revert would make it current), or unknown. */
+    standing(hash: string, sourceRef: string): 'current' | 'held' | 'absent' {
+        const id = sourceIdentity(hash, sourceRef);
+        if (this.live.get(hash)?.has(id)) return 'current';
+        return this.previousOf.get(hash)?.has(id) ? 'held' : 'absent';
+    }
+
+    /** Makes `hash` current for `sourceRef` with no body change (a revert to the previous body). Returns the bodies now unreferenced: the caller evicts them. */
+    claim(hash: string, sourceRef: string): string[] {
+        const touched = new Set<string>([hash]);
+        this.makeCurrent(hash, sourceIdentity(hash, sourceRef), touched);
+        return [...touched].filter((h) => h !== hash && !this.kept(h));
+    }
+
+    private makeCurrent(hash: string, id: string, touched: Set<string>): void {
+        for (const other of [...(this.owners.get(id) ?? [])]) {
+            if (other === hash) continue;
+            removeFrom(this.live, other, id);
+            this.setPrevious(id, other, touched);
+            touched.add(other);
+        }
+        // The body it was the previous of is current again: it is not its own grace.
+        if (this.previous.get(id) === hash) { removeFrom(this.previousOf, hash, id); this.previous.delete(id); }
+        this.owners.set(id, new Set([hash]));
+        addTo(this.live, hash, id);
     }
 
     /**
@@ -122,6 +140,37 @@ export class ExtractRefs {
             this.previous.set(id, hash);
             addTo(this.previousOf, hash, id);
         }
+    }
+
+    /** The source refs this index tracks (current or previous for some body), by key alone: no body is read. */
+    sourceRefs(): Set<string> {
+        const refOf = (id: string): string => (id.startsWith('~') ? id.slice(id.indexOf('|') + 1) : id);
+        const out = new Set<string>();
+        for (const id of this.owners.keys()) out.add(refOf(id));
+        for (const id of this.previous.keys()) out.add(refOf(id));
+        return out;
+    }
+
+    /**
+     * Forgets the sources named by `isGone` (a ref): they are neither current nor previous at any body any more. Returns the
+     * bodies that are now neither current nor previous for any source: the caller evicts them.
+     */
+    dropSources(isGone: (sourceRef: string) => boolean): string[] {
+        const refOf = (id: string): string => (id.startsWith('~') ? id.slice(id.indexOf('|') + 1) : id);
+        const touched = new Set<string>();
+        for (const id of [...this.owners.keys()]) {
+            if (!isGone(refOf(id))) continue;
+            for (const hash of this.owners.get(id) ?? []) { removeFrom(this.live, hash, id); touched.add(hash); }
+            this.owners.delete(id);
+        }
+        for (const id of [...this.previous.keys()]) {
+            if (!isGone(refOf(id))) continue;
+            const hash = this.previous.get(id)!;
+            removeFrom(this.previousOf, hash, id);
+            this.previous.delete(id);
+            touched.add(hash);
+        }
+        return [...touched].filter((h) => !this.kept(h));
     }
 
     /** True when the hash is tracked (current or previous for some source). */

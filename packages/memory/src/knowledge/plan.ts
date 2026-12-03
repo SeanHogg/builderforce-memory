@@ -10,14 +10,14 @@
  */
 
 import type { IngestManifest } from '../ingest/types.js';
-import type { DirectorySource, KnowledgePack, ReviewPlan } from './model.js';
+import type { DirectorySource, KnowledgePack, KnowledgeStore, ListingReport, ReviewPlan } from './model.js';
 import { canonicalListing, merkleTree, type MerkleTree } from './merkle.js';
 import { carriedOwed, type ExtractorState, isOwed, loadExtractorState, owedCalls, withDocuments, withExtractorKey } from './owedFiles.js';
 import {
     claimedDocumentExts, compareManifestKey, composePacks, DEFAULT_MAX_FILE_BYTES, filesManifestKey, ignoreMatcher, ignoreSourcesOf,
     isAssetPath, isDocumentPath, manifestMap, resolveDocument, stubSource,
 } from './sources.js';
-import { compareStr, FALLBACK_PACK_ID, sortBy } from './refs.js';
+import { compareStr, FALLBACK_PACK_ID, isRootFilePath, sortBy } from './refs.js';
 import { cooperativeBudget } from './cooperative.js';
 
 /** ≈ bytes per judged section, for the estimate (the plan does not read changed files). */
@@ -52,6 +52,14 @@ export interface PlanOptions {
      * no key, as before keys existed.
      */
     extractorKey?: string;
+    /**
+     * The store to enumerate: every path it holds a key for (`KnowledgeStore.sourcePaths`, by key, no bodies) that the fresh listing does
+     * not have joins `removed`, whether or not the manifest names it, so knowledge of a deleted folder or clone is retired too. Absent
+     * (or a store without `sourcePaths`): `removed` is the manifest diff alone, as before.
+     */
+    store?: Pick<KnowledgeStore, 'sourcePaths'>;
+    /** Paths valid though no file lists them (a root-level output's source, e.g. the analysis manifest's): never taken for removed. */
+    keepPaths?: ReadonlySet<string>;
 }
 
 export interface PlannedFile {
@@ -117,6 +125,37 @@ export async function planReview(
     opts: PlanOptions = {},
 ): Promise<ReviewPlan> {
     return (await planDetail(source, manifest, packs, opts)).plan;
+}
+
+/**
+ * The paths the store holds keys for that the fresh listing does not have and the manifest does not name (a deleted folder or clone:
+ * the manifest diff never sees them). Not a stray: a listed file, a folder a listed file sits in (an area's `src:` ref names a
+ * directory), a path `keepPaths` names, or anything that is not a file path of the root.
+ */
+async function strayPaths(
+    opts: PlanOptions, rootId: string, present: ReadonlySet<string>, prior: ReadonlyMap<string, string>, budget: ReturnType<typeof cooperativeBudget>,
+    gaps?: ListingReport,
+): Promise<string[]> {
+    if (!opts.store?.sourcePaths) return [];
+    // A listing that may have missed files (a cap, an unreadable folder) proves nothing about what is gone: retire no stray.
+    if (gaps?.incomplete) return [];
+    const skippedUnder = (p: string): boolean => (gaps?.skippedFolders ?? []).some((g) => g.path === '' || p === g.path || p.startsWith(`${g.path}/`));
+    const candidates: string[] = [];
+    for (const p of await opts.store.sourcePaths({ rootId })) {
+        if (budget.due()) await budget.pause();
+        if (!present.has(p) && !prior.has(p) && isRootFilePath(p) && !opts.keepPaths?.has(p) && !skippedUnder(p)) candidates.push(p);
+    }
+    if (candidates.length === 0) return [];
+    const folders = new Set<string>();
+    for (const p of present) {
+        if (budget.due()) await budget.pause();
+        for (let cut = p.lastIndexOf('/'); cut > 0; cut = p.lastIndexOf('/', cut - 1)) {
+            const dir = p.slice(0, cut);
+            if (folders.has(dir)) break;
+            folders.add(dir);
+        }
+    }
+    return candidates.filter((p) => !folders.has(p));
 }
 
 export async function planDetail(
@@ -202,7 +241,9 @@ export async function planDetail(
     }
 
     const present = new Set(entries.map((e) => e.path));
-    const removed = [...prior.keys()].filter((p) => !present.has(p)).sort(compareStr);
+    const gone = new Set([...prior.keys()].filter((p) => !present.has(p)));
+    for (const p of await strayPaths(opts, source.rootId, present, prior, budget, source.listingReport?.())) gone.add(p);
+    const removed = [...gone].sort(compareStr);
     const changed = files.filter((f) => f.changed).map((f) => f.path);
     // The compare phase: this run's claims, plus those a run without ports left awaiting for the first run that has them.
     const compares = opts.compare !== false && packs.some((p) => p.judgement?.contradictions);
@@ -252,7 +293,9 @@ export async function refreshPlan(detail: PlanDetail, manifest: IngestManifest, 
         return { ...f, changed, owed };
     });
     const changed = files.filter((f) => f.changed).map((f) => f.path);
-    const removed = detail.plan.removed.filter((p) => prior.has(p));
+    // A removed path the manifest named is retired once it leaves the manifest; one it never named (a stray the store held, see
+    // `strayPaths`) stays until a review retires it.
+    const removed = detail.plan.removed.filter((p) => prior.has(p) || !detail.prior.has(p));
     return {
         plan: { ...detail.plan, unchanged: files.length - changed.length, changed, removed },
         files,

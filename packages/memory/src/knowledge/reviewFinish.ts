@@ -8,6 +8,7 @@ import { sha256Hex } from '../retrieval/knowledge-index/sha256.js';
 import type { ReviewReport } from './model.js';
 import type { CompareOutcome } from './judge.js';
 import { owedAfterRun, saveExtractorState } from './owedFiles.js';
+import { saveAnalysisStamp } from './analysisReuse.js';
 import { filesManifestKey, judgedManifestKey, saveManifestMap } from './sources.js';
 import { compareNew, saveAwaiting } from './reviewCompare.js';
 import { writeBatch, type ReviewContext } from './reviewContext.js';
@@ -56,6 +57,12 @@ export async function finishReview(c: ReviewContext, flush: () => Promise<void>)
     }));
     await saveManifestMap(manifest, filesManifestKey(c.rootId), c.filesNow);
     await saveManifestMap(manifest, judgedManifestKey(c.rootId), c.judgedNow);
+    // The analyzers' identity, once their outputs are durable (the flush above): a stop leaves the stamp as it was.
+    if (!report.aborted && c.analysisStamp !== undefined) {
+        await saveAnalysisStamp(manifest, c.rootId, c.analysisStamp ?? undefined);
+        // Told to the host: it records "indexed at this identity" only once ITS own derived work (index, systems) has succeeded.
+        if (c.analysisStamp) report.analysisIdentity = c.analysisStamp;
+    }
     // After every run: today's version and every file still owed a re-extraction — the unfinished ones,
     // content-changed or not, and the owed paths the plan did not list that the manifest still holds.
     await saveExtractorState(manifest, c.rootId, owedAfterRun({

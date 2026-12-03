@@ -85,6 +85,8 @@ export interface KnowledgeIndex {
     tiers(): IndexTier[];
     /** Whether a doc with this id is indexed. */
     has(id: string): boolean;
+    /** The indexed doc ids (sorted), those starting with `prefix` when given. Ids only, never a doc's text. Optional: an index without it is still a KnowledgeIndex (a caller falls back to the ids it knows and reports). */
+    ids?(prefix?: string): string[];
     size(): number;
     serialize(): Uint8Array;
 }

@@ -15,7 +15,7 @@ import { DEFAULT_REVIEW_MODEL_CALLS, JudgedBatch, type JudgeBudget } from './jud
 import { JudgeBreaker } from './judgeCalls.js';
 import { pendingClaims, type PendingClaims } from './reviewCompare.js';
 import { factsWithoutAnchor, StoredIndex } from './reviewStored.js';
-import { compareStr, srcRef } from './refs.js';
+import { compareStr, pathOfRef, srcRef } from './refs.js';
 import type { ComposedPacks } from './sources.js';
 import type { NodeRef } from './model.js';
 
@@ -56,6 +56,11 @@ export interface ReviewContext {
     measured: Map<string, number>;
     /** Facts a retire rewrote: a later retire never restores an anchor an earlier one dropped. */
     rewritten: Map<string, StoredFact>;
+    /**
+     * The analyzers' identity to stamp in the manifest once the run is durable (analysisReuse.ts): a string records it (the analyzers
+     * finished cleanly, or were reused), null clears it (one failed), absent leaves the stamp as it was.
+     */
+    analysisStamp?: string | null;
     started: number;
     now(): number;
     progress(p: ReviewProgressEvent): void;
@@ -82,6 +87,9 @@ export async function openReview(args: ReviewArgs): Promise<ReviewContext> {
         : await planDetail(source, manifest, packs, {
             ...(args.force ? { force: true } : {}), compare: !!args.similar && !!args.judgement,
             ...(args.extractorKey ? { extractorKey: args.extractorKey } : {}),
+            // A review that plans for itself retires the strays the store holds keys for too (the plan the host confirmed carries its own),
+            // but only when the caller opts in (`keepPaths` given or `retireStrays`): a caller that cannot name the sources it keeps retires none.
+            ...(args.keepPaths || args.retireStrays ? { store } : {}), ...(args.keepPaths ? { keepPaths: args.keepPaths } : {}),
         });
     progress({ phase: 'plan', done: detail.files.length, total: detail.files.length });
     const packIds = packs.map((p) => p.id).sort(compareStr);
@@ -143,8 +151,11 @@ export async function writeBatch(c: ReviewContext, withScope: ScopeRecord = c.sc
  * sources still back drop their anchor (recorded in `rewritten`, so a later retire never restores it).
  */
 export async function retire(c: ReviewContext, paths: readonly string[]): Promise<void> {
+    if (paths.length > 0) c.report.retiredPaths = [...(c.report.retiredPaths ?? []), ...paths];
     const live = new Map([...c.stored.facts, ...c.entities, ...c.rewritten]);
-    for (const path of paths) {
+    // A removed path the manifest never named is a stray the store held (a deleted folder or clone): it is dropped from the store in bulk below.
+    const known = paths.filter((p) => c.detail.prior.has(p));
+    for (const path of known) {
         await c.args.store.markStale(c.scope, srcRef(c.rootId, path), '');
         c.report.staleMarked += 1;
         c.filesNow.delete(path);
@@ -158,4 +169,26 @@ export async function retire(c: ReviewContext, paths: readonly string[]): Promis
         }
     }
     await writeBatch(c);
+    await retireStrays(c, paths.filter((p) => !c.detail.prior.has(p)));
+}
+
+/**
+ * Strays: paths the store holds keys for that no file lists and the manifest never named. The store drops what it holds for them
+ * (`KnowledgeStore.dropSources`: relations, facts only they anchor, extract references and bodies), after the manifest-known paths'
+ * rewrites have landed so a rewrite never puts a stray's anchor back. Each is also staled at no hash, which is how a replicated store
+ * queues the removal of the rows the platform pulled for it, and forgotten from the run's books.
+ */
+async function retireStrays(c: ReviewContext, paths: readonly string[]): Promise<void> {
+    if (paths.length === 0) return;
+    await c.args.store.dropSources?.(c.scope, paths);
+    const gone = new Set(paths);
+    for (const section of [...c.judgedNow.keys()]) {
+        const path = pathOfRef(section);
+        if (path !== undefined && gone.has(path)) c.judgedNow.delete(section);
+    }
+    for (const path of paths) {
+        await c.args.store.markStale(c.scope, srcRef(c.rootId, path), '');
+        c.report.staleMarked += 1;
+        c.filesNow.delete(path);
+    }
 }

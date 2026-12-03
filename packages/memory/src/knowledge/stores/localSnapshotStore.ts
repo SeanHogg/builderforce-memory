@@ -294,6 +294,27 @@ export class LocalSnapshotStore implements KnowledgeStore {
         });
     }
 
+    /** The root-relative paths of every source the store holds a key for (relations, fact anchors, extract references): by key alone, no extract body is read. */
+    async sourcePaths(scope: Scope): Promise<string[]> {
+        await this.fresh();
+        return [...this.mem.sourcePaths(scope.rootId)];
+    }
+
+    /**
+     * Retires everything held for sources that no longer exist (their relations, the model facts only they anchor, their extract
+     * references and the bodies nothing else needs), in memory and in the persisted rows. A fact another source backs keeps that anchor.
+     */
+    dropSources(scope: Scope, paths: readonly string[]): Promise<void> {
+        if (paths.length === 0) return Promise.resolve();
+        return this.mutate(() => {
+            const gone = this.mem.dropSources(scope.rootId, new Set(paths));
+            for (const r of gone.relations) this.delta?.mark('relations', [scope.rootId, r.from, r.to, r.kind], true);
+            for (const key of gone.facts) this.delta?.mark('facts', [scope.rootId, key], true);
+            for (const f of gone.rewritten) this.delta?.mark('facts', [scope.rootId, f.key]);
+            for (const h of gone.evicted) this.evicted(h);
+        });
+    }
+
     /** The cached entries of a content hash. In row mode a hash not in memory is read through `rows.loadExtracted` and kept. */
     async getExtracted(hash: string): Promise<Extracted[] | undefined> {
         await this.fresh();
@@ -341,6 +362,24 @@ export class LocalSnapshotStore implements KnowledgeStore {
     async extractedEntries(): Promise<Record<string, Extracted[]>> {
         await this.fresh();
         return Object.fromEntries(this.sync ? await this.sync.allBodies() : this.mem.extracted);
+    }
+
+    /**
+     * How the cache stands to `sourceRef` at `hash`, by KEY alone: no body is loaded and none retained (a review checking every analyzer
+     * output must not pull the bodies in). `current`: the source's current body; `held`: only its previous body; `absent`: neither.
+     */
+    async hasExtracted(hash: string, sourceRef: string): Promise<'current' | 'held' | 'absent'> {
+        await this.fresh();
+        return this.mem.extractStanding(hash, sourceRef);
+    }
+
+    /** Makes the held body at `hash` the current one for `sourceRef` with no body write (a revert A→B→A keeps A current). */
+    markExtractedCurrent(hash: string, sourceRef: string): Promise<void> {
+        return this.mutate(() => {
+            for (const h of this.mem.claimBody(hash, sourceRef)) this.evicted(h);
+            this.delta?.mark('extracted', [hash]);
+            if (!this.log) this.dirty = true;
+        }, false);
     }
 
     putExtracted(hash: string, extracted: Extracted[]): Promise<void> {

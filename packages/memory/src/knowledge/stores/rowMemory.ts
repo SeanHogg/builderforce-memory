@@ -45,6 +45,57 @@ export class RowMemory implements RowState {
         return this.byPath.get(rootId)?.get(path);
     }
 
+    /**
+     * The root-relative paths of every source this memory holds a key for: the relations' path index, the facts' anchors and the
+     * extract references (by key; no body is read). A path that is not a file of the root (a root-level output) is not named.
+     */
+    sourcePaths(rootId: string): Set<string> {
+        const out = new Set<string>(this.byPath.get(rootId)?.keys() ?? []);
+        for (const f of this.facts.get(rootId)?.values() ?? []) for (const a of f.fileAnchors) out.add(a.path);
+        const prefix = `src:${rootId}::`;
+        for (const ref of this.refs.sourceRefs()) {
+            if (!ref.startsWith(prefix)) continue;
+            const hash = ref.indexOf('#', prefix.length);
+            out.add(hash < 0 ? ref.slice(prefix.length) : ref.slice(prefix.length, hash));
+        }
+        return out;
+    }
+
+    /**
+     * Forgets every key held for the sources at `paths` (the sources are gone): the relations touching them, the model facts
+     * anchored ONLY to them (a fact another source backs keeps its other anchors), and their extract references. Returns what
+     * was removed so the caller can mark the persisted rows; the bodies no source needs any more are dropped here.
+     */
+    dropSources(rootId: string, paths: ReadonlySet<string>): { relations: StoredRelation[]; facts: string[]; rewritten: StoredFact[]; evicted: string[] } {
+        const rels = this.relsOf(rootId);
+        const relations: StoredRelation[] = [];
+        for (const path of paths) {
+            for (const key of [...(this.byPath.get(rootId)?.get(path) ?? [])]) {
+                const r = rels.get(key);
+                if (!r) continue;
+                relations.push(r);
+                rels.delete(key);
+            }
+        }
+        if (relations.length > 0) this.reindex();
+        const facts = this.factsOf(rootId);
+        const dropped: string[] = [];
+        const rewritten: StoredFact[] = [];
+        for (const f of [...facts.values()]) {
+            if (f.origin !== 'model' || !f.fileAnchors.some((a) => paths.has(a.path))) continue;
+            const live = f.fileAnchors.filter((a) => !paths.has(a.path));
+            if (live.length === 0) { facts.delete(f.key); dropped.push(f.key); } else { const next = { ...f, fileAnchors: live }; facts.set(f.key, next); rewritten.push(next); }
+        }
+        const prefix = `src:${rootId}::`;
+        const evicted = this.refs.dropSources((ref) => {
+            if (!ref.startsWith(prefix)) return false;
+            const hash = ref.indexOf('#', prefix.length);
+            return paths.has(hash < 0 ? ref.slice(prefix.length) : ref.slice(prefix.length, hash));
+        });
+        for (const h of evicted) this.extracted.delete(h);
+        return { relations, facts: dropped, rewritten, evicted };
+    }
+
     /** Rebuilds the path index from the relation maps (after rows were edited directly). */
     reindex(): void {
         this.byPath = new Map();
@@ -77,6 +128,16 @@ export class RowMemory implements RowState {
     seedBody(hash: string, entries: Extracted[]): void {
         this.extracted.set(hash, entries);
         this.refs.seed(hash, sourceRefsOf(entries));
+    }
+
+    /** How a body stands to a source, by key alone (extractRefs.ts `standing`): no body is loaded or retained. */
+    extractStanding(hash: string, sourceRef: string): 'current' | 'held' | 'absent' { return this.refs.standing(hash, sourceRef); }
+
+    /** Makes a body current for a source with no body write; returns the evicted hashes (extractRefs.ts `claim`). */
+    claimBody(hash: string, sourceRef: string): string[] {
+        const evicted = this.refs.claim(hash, sourceRef);
+        for (const h of evicted) this.extracted.delete(h);
+        return evicted;
     }
 
     /** Drops every body held in memory; {@link refs} keeps tracking them by key (as after a reload), so a lazy read restores one. */
