@@ -59,7 +59,7 @@ describe('regression: the plan retires every stored key whose path the listing l
         const store = await seeded();
         const manifest = new InMemoryIngestManifest();
         await manifest.set('knowledge:r', [{ id: GONE, hash: 'old' }, { id: 'a.md', hash: 'x' }] as never);
-        const detail = await planDetail(memSource({ 'a.md': '# A\n' }), manifest, [DOCS_PACK], { store });
+        const detail = await planDetail(memSource({ 'a.md': '# A\n', 'docs/x.md': '# X\n' }), manifest, [DOCS_PACK], { store });
         expect(detail.plan.removed).toEqual([GONE]);
     });
 
@@ -67,7 +67,7 @@ describe('regression: the plan retires every stored key whose path the listing l
         const store = await seeded();
         const manifest = new InMemoryIngestManifest();
         await manifest.set('knowledge:r', [{ id: 'in-manifest-gone.md', hash: 'old' }, { id: 'a.md', hash: 'x' }] as never);
-        const detail = await planDetail(memSource({ 'a.md': '# A\n' }), manifest, [DOCS_PACK], { store });
+        const detail = await planDetail(memSource({ 'a.md': '# A\n', 'docs/x.md': '# X\n' }), manifest, [DOCS_PACK], { store });
         expect(detail.plan.removed).toEqual([GONE, 'in-manifest-gone.md']);
         await manifest.set('knowledge:r', [{ id: 'a.md', hash: 'x' }] as never);
         expect((await refreshPlan(detail, manifest)).plan.removed).toEqual([GONE]);

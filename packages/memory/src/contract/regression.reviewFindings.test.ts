@@ -5,6 +5,7 @@
  * the report names the identity it stamped and the paths it retired.
  */
 
+import { jest } from '@jest/globals';
 import { InMemoryIngestManifest } from '../ingest/IngestionPipeline.js';
 import type { Extracted, ListingReport, StoredFact } from '../knowledge/model.js';
 import { DOCS_PACK } from '../knowledge/packs/docs.js';

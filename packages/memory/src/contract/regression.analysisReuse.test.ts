@@ -6,6 +6,7 @@
  * is never written again.
  */
 
+import { jest } from '@jest/globals';
 import { InMemoryIngestManifest } from '../ingest/IngestionPipeline.js';
 import type { Extracted, KnowledgePack } from '../knowledge/model.js';
 import { DOCS_PACK } from '../knowledge/packs/docs.js';
