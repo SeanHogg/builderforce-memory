@@ -190,6 +190,7 @@ export interface KnowledgePack {
     analyzerVersion?: string;
 }
 
+export interface StoredFact {
     /** project_facts.key — judgement nodes use `ent:<pack>:<name>` / `claim:<hash>` namespaces. */
     key: string;
     content: string;
