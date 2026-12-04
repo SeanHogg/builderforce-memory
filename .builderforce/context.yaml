@@ -1,0 +1,8 @@
+project: builderforce-memory
+files: 808
+languages: ".ts:730, .md:18, .json:17, .mjs:15, .svg:7, (none):5, .yml:4, .js:3"
+subProjects:
+  - (root)
+  - packages/memory
+  - packages/memory-engine
+  - packages/memory-mcp
