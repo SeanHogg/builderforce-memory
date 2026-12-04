@@ -107,6 +107,33 @@ The brief changes every turn, so where it goes decides what the prompt cache can
 - **Reading a stored map.** `consolidatedFiles(content)` lists the files a map names. A store can anchor the map to them. `withoutConsolidatedFiles(content, paths)` drops files that changed since the map was written and keeps the rest. It returns `null` when no file is left.
 - **Choosing maps for a run.** `consolidatedFactsFor(facts, areas)` keeps the maps whose area overlaps the areas a run is about, most specific first. `areasOfPathsIn(text)` gives the areas of the repo-relative paths a request names. `areasNamedIn(text, areas)` finds stored areas a request names by word (`"the run store"` matches `…/runStore`). Generic directory names such as `src` never match.
 
+## Workspace layout and memory files (`@seanhogg/builderforce-memory/workspace`)
+
+Every repo gets a `.builderforce/` folder (rules, hooks, designs, architecture, memory…). The subpath is pure (no `node:*`, no I/O): the folder is reached through an injected `WorkspaceFs` whose paths are relative to `.builderforce/` and POSIX.
+
+### The manifest
+
+`WORKSPACE_MANIFEST` (`{ version, entries }`, published as `.builderforce/manifest.json`, `MANIFEST_FILE`) says which layout version the folder follows and classifies every entry as `committed` (shared through git) or `machine-local` (git-ignored). Directories end with `/`; `*.lock` matches by suffix.
+
+- `entryKind(relPath)` returns the kind of the longest matching entry (`memory/long-term/x.md` is committed, `memory/session/x.md` is machine-local), or `undefined`.
+- `machineLocalEntries()` is the sorted list a `.gitignore` is generated from.
+- `serializeManifest()` is deterministic pretty JSON. `readManifestVersion(raw)` reads a folder's version; a missing or unreadable manifest is v1 (folders created before manifests existed).
+
+A layout change is a new `version` plus a `ManifestMigration` in `MANIFEST_MIGRATIONS`. The pinned test `regression: manifest v2 layout is pinned` fails until both are done.
+
+### Upgrading a folder
+
+`upgradeWorkspace(fs, target?)` reads `manifest.json`, plans the migration chain (`planUpgrade`), applies it and stamps the manifest LAST, only after every step succeeded. Nothing is overwritten: a moved markdown file whose target exists is appended to it, and any other colliding file stays where it is. A second run does nothing. A folder written by a NEWER release (`newer: true`) is never touched. Errors propagate and leave the manifest unstamped, so the next run retries.
+
+v1 → v2 splits memory: dated notes (`memory/YYYY-MM-DD.md`) and `memory/team-memory.json` move into `memory/session/`, and `memory/.gitkeep` is removed.
+
+### Short-term and long-term memory files
+
+- **Short-term**: per run/session notes under `memory/session/` (`MEMORY_SESSION_DIR`). Machine-local.
+- **Long-term**: one committed markdown file per code area under `memory/long-term/` (`MEMORY_LONG_TERM_DIR`), created when a run's transcript is compacted or a person triggers Consolidate. Each file holds the area's code map (the `consolidate` / `mergeConsolidated` format) under `## Where the code is` and facts under `## Learned`, newest first.
+- `promoteToLongTerm(existing, { maps, facts?, at })` returns only the areas that changed. Maps merge through `mergeConsolidated`, facts without an area go to the root area, duplicate facts (trimmed, case-insensitive) are dropped and each area keeps at most 50 facts.
+- `renderLongTermArea` / `parseLongTermArea` are deterministic inverses (parse tolerates hand-edited facts). `longTermFileName(area)` is a filesystem-safe slug (`clients/vscode/src` becomes `clients--vscode--src.md`). `readLongTermAreas(fs)` / `writeLongTermAreas(fs, areas)` do the file I/O and write only when the rendered text differs.
+
 ## Knowledge graph (`@seanhogg/builderforce-memory/knowledge`)
 
 A directory review turns a folder into a graph of facts connected to each other and to the sources they came from (PRD 38). The subpath is pure TypeScript and runs in a browser, a Worker and Node. A host supplies ports only, never graph logic: a `DirectorySource`, a `KnowledgeStore`, an `IngestManifest`, and optionally a `JudgementPort` and a `similar` function.

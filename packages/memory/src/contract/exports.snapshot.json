@@ -871,5 +871,25 @@
     "withoutConsolidatedFiles",
     "wordContained",
     "wordOverlap"
+  ],
+  "./workspace": [
+    "MANIFEST_FILE",
+    "MANIFEST_MIGRATIONS",
+    "MAX_LONG_TERM_FACTS",
+    "MEMORY_LONG_TERM_DIR",
+    "MEMORY_SESSION_DIR",
+    "WORKSPACE_MANIFEST",
+    "entryKind",
+    "longTermFileName",
+    "machineLocalEntries",
+    "parseLongTermArea",
+    "planUpgrade",
+    "promoteToLongTerm",
+    "readLongTermAreas",
+    "readManifestVersion",
+    "renderLongTermArea",
+    "serializeManifest",
+    "upgradeWorkspace",
+    "writeLongTermAreas"
   ]
 }

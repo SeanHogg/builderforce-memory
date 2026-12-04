@@ -56,6 +56,9 @@ import type {
     EmbedderDeclaration, EmbedderPort, EmbedderSurface, HostedEmbedderProvider, EmbeddingFingerprint, EmbeddingPooling, FingerprintStatus,
     fingerprintStatus, formatEmbeddingFingerprint, isFingerprintCurrent, parseEmbeddingFingerprint,
 } from '../retrieval/knowledge-index/index.js';
+import type {
+    EntryKind, LongTermArea, LongTermFact, ManifestMigration, PromotionInput, UpgradePlan, UpgradeResult, UpgradeStep, WorkspaceFs, WorkspaceManifest,
+} from '../workspace/index.js';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Expect<T extends true> = T;
@@ -557,6 +560,38 @@ export type EmbedderPort_is_string_fingerprint = Expect<Equal<EmbedderPort['fing
 export type HostedEmbedderProvider_values = Expect<Equal<HostedEmbedderProvider, 'openai' | 'gemini' | 'voyage'>>;
 export type EmbedderSurface_values =Expect<Equal<EmbedderSurface, 'vscode' | 'agent-runtime' | 'browser' | 'api'>>;
 export type EmbedderDeclaration_dimension_is_optional = Expect<Equal<IsOptional<EmbedderDeclaration, 'dimension'>, true>>;
+
+/* ── .builderforce/ workspace manifest, upgrade and long-term memory (`./workspace`) ───────────────────────── */
+export type EntryKind_values = Expect<Equal<EntryKind, 'committed' | 'machine-local'>>;
+export type WorkspaceManifest_keys = Expect<Equal<keyof WorkspaceManifest, 'version' | 'entries'>>;
+export type WorkspaceManifest_version_is_number = Expect<Equal<WorkspaceManifest['version'], number>>;
+export type WorkspaceManifest_entries_map_paths_to_kinds = Expect<Equal<WorkspaceManifest['entries'], Readonly<Record<string, EntryKind>>>>;
+export type UpgradeStep_ops = Expect<Equal<UpgradeStep['op'], 'moveMatching' | 'move' | 'remove'>>;
+export type UpgradeStep_moveMatching_shape = Expect<Equal<
+    Extract<UpgradeStep, { op: 'moveMatching' }>, { op: 'moveMatching'; dir: string; pattern: string; to: string }
+>>;
+export type UpgradeStep_move_shape = Expect<Equal<Extract<UpgradeStep, { op: 'move' }>, { op: 'move'; from: string; to: string }>>;
+export type UpgradeStep_remove_shape = Expect<Equal<Extract<UpgradeStep, { op: 'remove' }>, { op: 'remove'; path: string }>>;
+export type ManifestMigration_keys = Expect<Equal<keyof ManifestMigration, 'from' | 'to' | 'steps'>>;
+export type ManifestMigration_steps_are_upgrade_steps = Expect<Equal<ManifestMigration['steps'], readonly UpgradeStep[]>>;
+export type UpgradePlan_keys = Expect<Equal<keyof UpgradePlan, 'from' | 'to' | 'steps' | 'newer'>>;
+export type UpgradePlan_newer_is_boolean = Expect<Equal<UpgradePlan['newer'], boolean>>;
+export type WorkspaceFs_keys = Expect<Equal<keyof WorkspaceFs, 'readText' | 'writeText' | 'list' | 'move' | 'remove'>>;
+export type WorkspaceFs_readText_signature = Expect<Equal<WorkspaceFs['readText'], (rel: string) => Promise<string | null>>>;
+export type WorkspaceFs_writeText_signature = Expect<Equal<WorkspaceFs['writeText'], (rel: string, text: string) => Promise<void>>>;
+export type WorkspaceFs_list_signature = Expect<Equal<WorkspaceFs['list'], (relDir: string) => Promise<string[]>>>;
+export type WorkspaceFs_move_signature = Expect<Equal<WorkspaceFs['move'], (from: string, to: string) => Promise<void>>>;
+export type WorkspaceFs_remove_signature = Expect<Equal<WorkspaceFs['remove'], (rel: string) => Promise<void>>>;
+export type UpgradeResult_extends_plan_with_applied = Expect<Equal<keyof UpgradeResult, keyof UpgradePlan | 'applied'>>;
+export type UpgradeResult_applied_is_steps = Expect<Equal<UpgradeResult['applied'], UpgradeStep[]>>;
+export type LongTermFact_keys = Expect<Equal<keyof LongTermFact, 'text' | 'at'>>;
+export type LongTermArea_keys = Expect<Equal<keyof LongTermArea, 'key' | 'area' | 'map' | 'facts' | 'updatedAt'>>;
+export type LongTermArea_facts_are_long_term_facts = Expect<Equal<LongTermArea['facts'], LongTermFact[]>>;
+export type PromotionInput_keys = Expect<Equal<keyof PromotionInput, 'maps' | 'facts' | 'at'>>;
+export type PromotionInput_facts_is_optional = Expect<Equal<IsOptional<PromotionInput, 'facts'>, true>>;
+export type PromotionInput_facts_shape = Expect<Equal<
+    NonNullable<PromotionInput['facts']>, readonly { area?: string; text: string }[]
+>>;
 
 describe('type contract', () => {
     it('is enforced by `npm run check:contract-types` (tsc over tsconfig.contract.json), not at run time', () => {

@@ -1,5 +1,15 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## Unreleased
+
+### Added — `./workspace`: the versioned `.builderforce/` layout and long-term memory files
+
+- `WORKSPACE_MANIFEST` (layout v2), `entryKind`, `machineLocalEntries`, `serializeManifest`, `readManifestVersion`, `MANIFEST_FILE`, `MEMORY_SESSION_DIR`, `MEMORY_LONG_TERM_DIR`: the manifest classifies every `.builderforce/` entry as committed or machine-local.
+- `MANIFEST_MIGRATIONS`, `planUpgrade`, `upgradeWorkspace` (through an injected `WorkspaceFs`): v1 → v2 moves dated notes and `team-memory.json` into `memory/session/`. Idempotent, never overwrites, never touches a folder written by a newer release, stamps the manifest last.
+- `promoteToLongTerm`, `renderLongTermArea`, `parseLongTermArea`, `longTermFileName`, `readLongTermAreas`, `writeLongTermAreas`: one committed markdown file per code area under `memory/long-term/`. `MAX_LONG_TERM_FACTS` (50) is the per-area cap on stored facts; the oldest are dropped past it.
+- The public types (`EntryKind`, `WorkspaceManifest`, `UpgradeStep`, `ManifestMigration`, `UpgradePlan`, `WorkspaceFs`, `UpgradeResult`, `LongTermFact`, `LongTermArea`, `PromotionInput`) are pinned in `types.contract.test.ts`.
+- No change to existing exports or storage formats.
+
 ## 2026.10.96
 
 ### Added — hosted embedder providers on the declared chain
