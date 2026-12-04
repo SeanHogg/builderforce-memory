@@ -1,6 +1,6 @@
 # Changelog — @seanhogg/builderforce-memory
 
-## Unreleased
+## 2026.10.99
 
 ### Added — `./workspace`: the versioned `.builderforce/` layout and long-term memory files
 
