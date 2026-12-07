@@ -66,10 +66,10 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@anthropic-ai/claude-agent-sdk": ">=0.1.0",
+    "@anthropic-ai/claude-agent-sdk": ">=0.3.336",
     "@seanhogg/builderforce-memory": "^2026.10.73",
     "@seanhogg/builderforce-memory-engine": "^2026.10.62",
-    "fake-indexeddb": "^6.0.0"
+    "fake-indexeddb": "^6.2.8"
   },
   "peerDependenciesMeta": {
     "@anthropic-ai/claude-agent-sdk": {
@@ -86,14 +86,14 @@
     }
   },
   "devDependencies": {
-    "@anthropic-ai/claude-agent-sdk": ">=0.1.0",
+    "@anthropic-ai/claude-agent-sdk": ">=0.3.336",
     "@seanhogg/builderforce-memory": "workspace:*",
     "@seanhogg/builderforce-memory-engine": "workspace:*",
     "@types/node": "^20.0.0",
-    "@typescript-eslint/eslint-plugin": "^8.72.1",
-    "@typescript-eslint/parser": "^8.72.1",
+    "@typescript-eslint/eslint-plugin": "^8.74.0",
+    "@typescript-eslint/parser": "^8.74.0",
     "eslint": "^8.57.0",
-    "fake-indexeddb": "^6.0.0",
+    "fake-indexeddb": "^6.2.8",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-7": "npm:typescript@^7.0.2"
   },
