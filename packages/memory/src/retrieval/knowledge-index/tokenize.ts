@@ -11,11 +11,19 @@
  * host. Pure and zero-dependency.
  */
 
+// Compiled once: a Unicode regex literal inside a hot function is rebuilt per call in some bundles.
+const CAMEL_LOWER_UPPER = /([\p{Ll}\p{N}])(\p{Lu})/gu;
+const ACRONYM_BOUNDARY = /(\p{Lu}+)(\p{Lu}\p{Ll})/gu;
+const WORD_SPLIT = /[^\p{L}\p{N}_]+/u;
+const HAS_UPPER = /\p{Lu}/u;
+
 /** camelCase / PascalCase / acronym boundaries: `parseHTTPResponse` → parse, HTTP, Response. */
 function splitCamel(word: string): string[] {
+    // No uppercase letter means no camel boundary: the word is its own single part.
+    if (!HAS_UPPER.test(word)) return [word];
     return word
-        .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2')
-        .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, '$1 $2')
+        .replace(CAMEL_LOWER_UPPER, '$1 $2')
+        .replace(ACRONYM_BOUNDARY, '$1 $2')
         .split(' ');
 }
 
@@ -25,7 +33,7 @@ function splitCamel(word: string): string[] {
  */
 export function codeTokenize(text: string): string[] {
     const out: string[] = [];
-    for (const word of text.split(/[^\p{L}\p{N}_]+/u)) {
+    for (const word of text.split(WORD_SPLIT)) {
         if (!word) continue;
         const parts = word.split('_').flatMap(splitCamel).filter(Boolean).map((p) => p.toLowerCase());
         if (parts.length === 0) continue;

@@ -27,6 +27,12 @@ export class LexicalIndex {
     /** doc id → its distinct terms and token count. */
     private readonly _docs = new Map<string, { terms: string[]; len: number }>();
     private readonly _tokenize: (text: string) => string[];
+    /**
+     * Documents accepted by `set` but not yet tokenized, in arrival order. Tokenizing is the
+     * expensive part of loading a persisted index, so it waits for the first query that needs
+     * postings; once built the index is updated incrementally as before.
+     */
+    private readonly _pending = new Map<string, string>();
     private _totalLen = 0;
 
     constructor(options: LexicalIndexOptions = {}) {
@@ -34,12 +40,26 @@ export class LexicalIndex {
     }
 
     get size(): number {
-        return this._docs.size;
+        return this._docs.size + this._pending.size;
     }
 
-    /** Indexes (or re-indexes) one document. */
+    /** Indexes (or re-indexes) one document; its tokens are built on the next search. */
     set(id: string, text: string): void {
         this.delete(id);
+        this._pending.set(id, text);
+    }
+
+    /** Tokenizes every pending document into the postings. Idempotent. */
+    private _flush(): void {
+        if (this._pending.size === 0) return;
+        // Drop each entry only once it is indexed, so a throwing tokenizer loses no other document.
+        for (const [id, text] of this._pending) {
+            this._add(id, text);
+            this._pending.delete(id);
+        }
+    }
+
+    private _add(id: string, text: string): void {
         const tokens = this._tokenize(text);
         const tf = new Map<string, number>();
         for (const t of tokens) tf.set(t, (tf.get(t) ?? 0) + 1);
@@ -53,6 +73,7 @@ export class LexicalIndex {
     }
 
     delete(id: string): void {
+        this._pending.delete(id);
         const doc = this._docs.get(id);
         if (!doc) return;
         for (const term of doc.terms) {
@@ -66,6 +87,7 @@ export class LexicalIndex {
 
     /** BM25 hits for `query`, best first ({@link compareHits}), at most `limit` (every positive-scoring doc when omitted). */
     search(query: string, limit?: number): LexicalHit[] {
+        this._flush();
         const n = this._docs.size;
         if (n === 0 || (limit !== undefined && limit <= 0)) return [];
         const terms = [...new Set(this._tokenize(query))].sort();

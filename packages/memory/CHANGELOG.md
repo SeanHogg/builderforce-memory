@@ -1,5 +1,12 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.100
+
+### Fixed — knowledge index tokenizer CPU (measured in VS Code extension-host profiles)
+
+- `codeTokenize` hoists its Unicode regexes to module constants (they were compiled per word in the bundled output) and skips the camel split for words with no uppercase letter. Output is token-for-token identical.
+- The lexical tier is now lazy: `LexicalIndex.set` records the text and tokenizes on the first `search`, so `loadKnowledgeIndex` no longer tokenizes every card up front. Results after the lazy build equal the eager build. No storage format change.
+
 ## 2026.10.99
 
 ### Added — `./workspace`: the versioned `.builderforce/` layout and long-term memory files
