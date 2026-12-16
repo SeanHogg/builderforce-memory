@@ -1,5 +1,12 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.101
+
+### Added — `toCardsCooperative`: cards without an event-loop stall
+
+- `toCardsCooperative(graph, budget?, signal?)` (from `./knowledge`): `toCards` driven cooperatively. It yields to the event loop whenever the `CooperativeBudget` (default ~12 ms) is due and returns `null` when `signal` is aborted. The cards equal `toCards` exactly: one card builder, two drivers. The `CooperativeBudget` type is now exported from `./knowledge`.
+- `toCards` output is unchanged. No storage format change.
+
 ## 2026.10.100
 
 ### Fixed — knowledge index tokenizer CPU (measured in VS Code extension-host profiles)

@@ -22,6 +22,8 @@ import type {
     RowChange, RowPersistence, CallSite, SymbolEdgeKind,
 } from '../knowledge/index.js';
 import type { dedupeSymbolEdges } from '../knowledge/index.js';
+import type { CooperativeBudget, toCards, toCardsCooperative } from '../knowledge/index.js';
+import type { IndexDoc as KnowledgeIndexDoc } from '../retrieval/knowledge-index/types.js';
 import type { PlannedFile, ListingReport } from '../knowledge/index.js';
 import type { ExtractFileArgs, PlanOptions, ReviewArgs, refreshPlan } from '../knowledge/index.js';
 import type { IngestManifest } from '../ingest/types.js';
@@ -191,6 +193,12 @@ export type canonicalListing_signature = Expect<Equal<typeof canonicalListing, <
     skipped: Array<{ path: string; reason: ListingSkipReason }>;
 }>>>;
 export type ListingSkipReason_values =Expect<Equal<ListingSkipReason, 'invalid-path' | 'duplicate-path'>>;
+
+/* ── Cards: one builder, a synchronous and a cooperative driver ────────────────────────────────────────────── */
+export type toCards_signature = Expect<Equal<typeof toCards, (g: KnowledgeGraph) => KnowledgeIndexDoc[]>>;
+export type toCardsCooperative_signature = Expect<Equal<typeof toCardsCooperative,
+    (g: KnowledgeGraph, budget?: CooperativeBudget, signal?: AbortSignal) => Promise<KnowledgeIndexDoc[] | null>>>;
+export type CooperativeBudget_shape = Expect<Equal<CooperativeBudget, { due(): boolean; pause(): Promise<void> }>>;
 
 /* ── DirectorySource: optional per-path hooks ──────────────────────────────────────────────────────────────── */
 // hashOf takes the path (a host whose read() transforms bytes returns the listing hash for it); a one-argument hashOf still satisfies it.

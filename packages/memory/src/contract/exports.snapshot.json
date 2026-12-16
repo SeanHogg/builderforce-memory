@@ -541,6 +541,7 @@
     "stationTransitions",
     "sweepFactStore",
     "toCards",
+    "toCardsCooperative",
     "toMermaid",
     "traceGraph",
     "transitionOf",

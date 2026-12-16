@@ -103,7 +103,8 @@ export {
     resolveEntities, knownKeysOf, possibleSameFindings, normalizeKey, entityName, entityKey,
 } from './resolve.js';
 export type { ResolvedEntity } from './resolve.js';
-export { toCards } from './cards.js';
+export { toCards, toCardsCooperative } from './cards.js';
+export type { CooperativeBudget } from './cooperative.js';
 export { planReview, planDetail, refreshPlan, AVG_SECTION_BYTES } from './plan.js';
 export type { PlanOptions, PlannedFile, PlanDetail } from './plan.js';
 export type { ExtractorState } from './owedFiles.js';

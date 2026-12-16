@@ -11,10 +11,14 @@
  * | area            | path · partition · top-10 members                                 | path                          |
  *
  * `hash` is the index's own text hash (`hashDocText`), so an unchanged card is never re-embedded.
+ *
+ * ONE card builder ({@link cardsInOrder}), two drivers: {@link toCards} (synchronous) and {@link toCardsCooperative}
+ * (hands the event loop back every ~12 ms, for a host that builds cards on its UI thread). Both return the same cards.
  */
 
 import { hashDocText } from '../retrieval/knowledge-index/digest.js';
 import type { IndexDoc, KEdge, KNode, KnowledgeGraph, NodeRef } from './model.js';
+import { cooperativeBudget, type CooperativeBudget } from './cooperative.js';
 import { byImportance } from './importance.js';
 import { entityName } from './resolve.js';
 import { basenameOf, compareStr, fileRefOf, normalizeKey, pathOfRef, slugOf } from './refs.js';
@@ -22,7 +26,44 @@ import { basenameOf, compareStr, fileRefOf, normalizeKey, pathOfRef, slugOf } fr
 const SEP = ' · ';
 const EXCERPT_CHARS = 400;
 
+const byId = (a: IndexDoc, b: IndexDoc) => compareStr(a.id, b.id);
+
 export function toCards(g: KnowledgeGraph): IndexDoc[] {
+    return [...cardsInOrder(g)].sort(byId);
+}
+
+/**
+ * {@link toCards}, cooperatively: after each card, `if (budget.due()) await budget.pause();`. Returns `null` when `signal`
+ * is aborted (checked after each pause). The context build (Maps over nodes and edges, O(N + E)) stays one synchronous
+ * step: an estimated 5-20 ms at 10k nodes / 50k edges (unmeasured), well under the stall gate; the per-card work (neighbour sort,
+ * sha256) is what is spread out.
+ */
+export async function toCardsCooperative(
+    g: KnowledgeGraph, budget: CooperativeBudget = cooperativeBudget(), signal?: AbortSignal,
+): Promise<IndexDoc[] | null> {
+    if (signal?.aborted) return null;
+    const out: IndexDoc[] = [];
+    for (const card of cardsInOrder(g)) {
+        out.push(card);
+        if (budget.due()) {
+            await budget.pause();
+            if (signal?.aborted) return null;
+        }
+    }
+    return out.sort(byId);
+}
+
+/** THE card builder: builds the context once, then yields each node's card in node order (unsorted). */
+function* cardsInOrder(g: KnowledgeGraph): Generator<IndexDoc> {
+    const ctx = cardCtxOf(g);
+    for (const n of g.nodes) {
+        const { text, keys } = cardOf(n, ctx);
+        const uniqueKeys = [...new Set(keys.filter(Boolean))].sort(compareStr);
+        yield { id: n.ref, text, ...(uniqueKeys.length ? { keys: uniqueKeys } : {}), hash: hashDocText(text) };
+    }
+}
+
+function cardCtxOf(g: KnowledgeGraph): CardCtx {
     const byRef = new Map(g.nodes.map((n) => [n.ref, n] as const));
     const outEdges = new Map<NodeRef, KEdge[]>();
     const inEdges = new Map<NodeRef, KEdge[]>();
@@ -33,13 +74,7 @@ export function toCards(g: KnowledgeGraph): IndexDoc[] {
     };
     for (const e of g.edges) { push(outEdges, e.from, e); push(inEdges, e.to, e); }
     const label = (r: NodeRef) => byRef.get(r)?.label ?? pathOfRef(r) ?? r;
-    const ctx: CardCtx = { byRef, outEdges, inEdges, label, members: membersByArea(g.nodes) };
-
-    return g.nodes.map((n) => {
-        const { text, keys } = cardOf(n, ctx);
-        const uniqueKeys = [...new Set(keys.filter(Boolean))].sort(compareStr);
-        return { id: n.ref, text, ...(uniqueKeys.length ? { keys: uniqueKeys } : {}), hash: hashDocText(text) };
-    }).sort((a, b) => compareStr(a.id, b.id));
+    return { byRef, outEdges, inEdges, label, members: membersByArea(g.nodes) };
 }
 
 interface CardCtx {
