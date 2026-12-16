@@ -78,9 +78,9 @@ describe('regression: an onError that throws never breaks the store', () => {
     });
     afterEach(() => {
         process.off('unhandledRejection', onUnhandled);
-        vi.restoreAllMocks();
+        jest.restoreAllMocks();
     });
-    const spyConsoleError = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const spyConsoleError = () => jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const throwingOnError = () => { throw new Error('onError threw'); };
 
     it('regression: an onError that throws during a background checkpoint causes no unhandled rejection (its throw is logged)', async () => {

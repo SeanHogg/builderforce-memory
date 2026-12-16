@@ -1,6 +1,8 @@
 # Changelog — @seanhogg/builderforce-memory
 
-## 2026.10.103
+## 2026.10.104
+
+2026.10.103 was tagged but never published: its new regression test called Vitest's `vi.spyOn` under Jest, so the release run failed before publishing. 2026.10.104 carries the same changes with the test fixed.
 
 ### Fixed — an `onError` that throws can no longer break the store
 
