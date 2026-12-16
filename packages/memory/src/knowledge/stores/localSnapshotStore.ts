@@ -11,7 +11,7 @@
  *
  * Every write serializes the WHOLE snapshot, so a many-mutation run (a directory review)
  * would cost quadratic bytes. {@link LocalSnapshotStore.batched} holds persistence back
- * inside a run; outside one, each awaited mutation has persisted when it resolves.
+ * inside a run; outside one, each awaited mutation has persisted when it resolves. WHEN it persists is persistSchedule.ts.
  *
  * PRD 41 A10: reads come from memory once loaded (never behind the mutation queue); rows live in
  * per-root maps (rowMemory.ts) updated incrementally; with the optional `extractedLog` port the
@@ -25,45 +25,16 @@
 import type { Extracted, KnowledgeStore, NodeRef, Scope, ScopeRecord, StoredFact, StoredRelation } from '../model.js';
 import { canonicalJson, compareStr, pathOfRef } from '../refs.js';
 import { ExtractLogWriter } from './extractLogWriter.js';
+import { PersistSchedule } from './persistSchedule.js';
 import type { RowDelta, RowPersistence } from './rowDelta.js';
 import { RowMemory } from './rowMemory.js';
 import { RowSync } from './rowSync.js';
 import { emptySnapshot, parse, stripUndefined, type KnowledgeSnapshot } from './snapshotFormat.js';
+import type { LocalSnapshotStoreOptions, SnapshotPersistence } from './snapshotPorts.js';
 
 export type { KnowledgeSnapshot } from './snapshotFormat.js';
 export type { RowChange, RowPersistence } from './rowDelta.js';
-
-export interface SnapshotPersistence {
-    read(): Promise<string | undefined>;
-    write(snapshot: string): Promise<void>;
-    /** Keeps the bytes of a snapshot that did not parse (e.g. as `<snapshot>.corrupt`) before the store starts empty. Optional: without it they are lost. */
-    keepAside?(text: string): Promise<void>;
-}
-
-/**
- * Append-only, content-addressed home of the extract cache (PRD 41 A10 rule 7). JSON Lines, one
- * `{"h":"<hash>","e":[...]}` per line; the LAST line for a hash wins, an unparseable (torn) line is ignored.
- */
-export interface ExtractedLogPersistence {
-    read(): Promise<string | undefined>;
-    /** Appends `text` (whole lines, newline-terminated) to the end of the log. */
-    append(text: string): Promise<void>;
-    /** Replaces the whole log with `text` (atomically where the host can). Optional: without it the log is never compacted. */
-    replace?(text: string): Promise<void>;
-}
-
-export interface LocalSnapshotStoreOptions {
-    /** When given, the extract cache lives in this log and the snapshot omits `extracted`. Ignored with `rows`. */
-    extractedLog?: ExtractedLogPersistence;
-    /** Row-level persistence (a SQLite file): only changed rows are written; `SnapshotPersistence` and `extractedLog` are not used. */
-    rows?: RowPersistence;
-    /** ISO clock for `staleAt`. Default `new Date().toISOString()`. */
-    now?(): string;
-    /** Inside `batched`, a mutation persists when this many ms passed since the last write (a crash loses at most this much). Default 30_000. */
-    checkpointMs?: number;
-    /** Millisecond clock for the checkpoint. Default `Date.now`. */
-    nowMs?(): number;
-}
+export type { ExtractedLogPersistence, LocalSnapshotStoreOptions, SnapshotPersistence } from './snapshotPorts.js';
 
 export class LocalSnapshotStore implements KnowledgeStore {
     private loaded = false;
@@ -79,19 +50,10 @@ export class LocalSnapshotStore implements KnowledgeStore {
     /** Serializes mutations so two writers never interleave a read-modify-write. */
     private queue: Promise<unknown> = Promise.resolve();
     private readonly now: () => string;
-    private readonly nowMs: () => number;
-    private readonly checkpointMs: number;
     /** Open `batched` calls; persistence is held while it is above zero. */
     private depth = 0;
-    /** Memory is ahead of the persisted snapshot. */
-    private dirty = false;
-    private persistedAt = 0;
-    /** Serializes snapshot writes; never rejects. */
-    private persisting: Promise<void> = Promise.resolve();
-    /** Steps queued or running on the persist chain. */
-    private steps = 0;
-    /** A background checkpoint in flight (at most one). */
-    private checkpointing: Promise<void> | undefined;
+    /** WHEN to persist: the dirty flag, the persist chain, the checkpoints and the row cap (persistSchedule.ts). */
+    private readonly schedule: PersistSchedule;
 
     /** Row-persisted: no whole-snapshot port; only changed rows are written through `opts.rows`. */
     constructor(persistence: undefined, opts: LocalSnapshotStoreOptions & { rows: RowPersistence });
@@ -100,14 +62,24 @@ export class LocalSnapshotStore implements KnowledgeStore {
     constructor(private readonly persistence: SnapshotPersistence | undefined, opts: LocalSnapshotStoreOptions = {}) {
         this.rows = opts.rows;
         if (!this.rows && !persistence) throw new Error('LocalSnapshotStore: give a SnapshotPersistence or opts.rows');
+        const nowMs = opts.nowMs ?? Date.now;
         this.sync = this.rows && new RowSync(this.rows, {
-            mem: () => this.mem, setMem: (m) => { this.mem = m; }, enqueue: (t) => this.enqueue(t), chain: (s) => this.onChain(s), inBatch: () => this.depth > 0, busy: () => this.steps > 0,
+            mem: () => this.mem, setMem: (m) => { this.mem = m; }, enqueue: (t) => this.enqueue(t), chain: (s) => this.schedule.chain(s),
+            inBatch: () => this.depth > 0, busy: () => this.schedule.busy, nowMs: () => nowMs(), reloadEveryMs: opts.reloadEveryMs ?? 0,
+            onError: (err) => opts.onError?.(err),
         });
         this.delta = this.sync?.delta;
         this.now = opts.now ?? (() => new Date().toISOString());
-        this.nowMs = opts.nowMs ?? Date.now;
-        this.checkpointMs = opts.checkpointMs ?? 30_000;
         this.log = !this.rows && opts.extractedLog ? new ExtractLogWriter(opts.extractedLog, (h) => this.mem.extracted.has(h)) : undefined;
+        // Every recovered failure reaches the host's `onError`: the log's compaction here, a failed checkpoint in the schedule, a failed changed-elsewhere check in RowSync.
+        const onError = opts.onError && ((err: unknown) => opts.onError!(err));
+        if (this.log) this.log.onError = onError;
+        this.schedule = new PersistSchedule({
+            ready: () => this.loaded,
+            // The log goes first, so a snapshot that dropped a migrated cache never outlives its entries.
+            beforeWrite: async () => { await this.log?.flush(); },
+            write: () => (this.sync ? this.sync.apply() : this.persistence!.write(this.mem.serialize(this.log ? undefined : this.mem.extracted))),
+        }, this.delta, { nowMs: () => nowMs(), checkpointMs: opts.checkpointMs ?? 30_000 }, onError);
     }
 
     /** Loads once; every later call is a no-op, so reads never wait on the mutation queue after the first. */
@@ -154,18 +126,10 @@ export class LocalSnapshotStore implements KnowledgeStore {
                     this.mem.seedBody(h, e);
                     this.log.queue(h, e);
                 }
-                this.dirty = true;
+                this.schedule.dirty = true;
             }
         }
         this.loaded = true;
-    }
-
-    /** Runs a step after the previous persist step (one at a time); the chain itself never rejects. */
-    private onChain<T>(step: () => Promise<T>): Promise<T> {
-        const run = this.persisting.then(step);
-        this.steps += 1;
-        this.persisting = run.then(() => undefined, () => undefined).then(() => { this.steps -= 1; });
-        return run;
     }
 
     private enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -175,47 +139,19 @@ export class LocalSnapshotStore implements KnowledgeStore {
     }
 
     /**
-     * Appends new extract entries, then writes the snapshot (or, in row mode, the changed rows) if memory is ahead of it,
-     * one write at a time. It runs OUTSIDE the mutation queue: a write of a large snapshot (serialize + disk) must never
-     * hold up reads or the next mutation's in-memory apply (PRD 41 A10 — it did: every `getExtracted` waited out each
-     * checkpoint). The log goes first, so a snapshot that dropped a migrated cache never outlives its entries. A failed
-     * write leaves the store dirty, so the next one retries it.
-     */
-    private persistIfDirty(): Promise<void> {
-        return this.onChain(async () => {
-            if (!this.loaded) return;
-            await this.log?.flush();
-            if (!this.dirty) return;
-            this.dirty = false;
-            try {
-                await (this.sync ? this.sync.apply() : this.persistence!.write(this.mem.serialize(this.log ? undefined : this.mem.extracted)));
-            } catch (err) {
-                this.dirty = true;
-                throw err;
-            }
-            this.persistedAt = this.nowMs();
-        });
-    }
-
-    /**
      * Applies in memory (queued, so reads and writes never interleave), then persists: at once outside a
-     * batch, else a checkpoint in the BACKGROUND once `checkpointMs` passed. A plain mutation from another
-     * caller during a batch (the live file watcher shares this store) is held like the batch's own and made
-     * durable by the next checkpoint, flush or batch end. `snapshotChanged: false` is for a change that only
-     * touches the extract log.
+     * batch, else a checkpoint ({@link PersistSchedule.checkpointIfDue}). A plain mutation from another caller during a batch
+     * (the live file watcher shares this store) is held like the batch's own and made durable by the next
+     * checkpoint, flush or batch end. `snapshotChanged: false` is for a change that only touches the extract log.
      */
     private async mutate(fn: () => void, snapshotChanged = true): Promise<void> {
         await this.enqueue(async () => {
             await this.load();
             fn();
-            if (snapshotChanged) this.dirty = true;
+            if (snapshotChanged) this.schedule.dirty = true;
         });
-        if (this.depth === 0) await this.persistIfDirty();
-        else if (!this.checkpointing && this.nowMs() - this.persistedAt >= this.checkpointMs) {
-            // A failed checkpoint is not lost: the snapshot stays dirty and the batch's end or flush writes (and reports) it.
-            // It backs off by `checkpointMs` (advances `persistedAt`) so a failing disk is not retried on every mutation.
-            this.checkpointing = this.persistIfDirty().catch(() => { this.persistedAt = this.nowMs(); }).finally(() => { this.checkpointing = undefined; });
-        }
+        if (this.depth === 0) await this.schedule.persistIfDirty();
+        else await this.schedule.checkpointIfDue();
     }
 
     /**
@@ -224,16 +160,16 @@ export class LocalSnapshotStore implements KnowledgeStore {
      * write, a failed final write fails a successful `work`. Batches may nest or overlap.
      */
     async batched<T>(work: (flush: () => Promise<void>) => Promise<T>): Promise<T> {
-        if (this.depth === 0) this.persistedAt = this.nowMs();
+        if (this.depth === 0) this.schedule.batchStarted();
         this.depth += 1;
         // The end goes through the queue so every mutation made during the batch is held, then written once.
         const end = async () => {
             await this.enqueue(async () => { this.depth -= 1; });
-            if (this.depth === 0) await this.persistIfDirty();
+            if (this.depth === 0) await this.schedule.persistIfDirty();
         };
         let result: T;
         try {
-            result = await work(async () => { await this.queue; await this.persistIfDirty(); });
+            result = await work(async () => { await this.queue; await this.schedule.persistIfDirty(); });
         } catch (err) {
             await end().catch(() => undefined);
             throw err;
@@ -337,7 +273,7 @@ export class LocalSnapshotStore implements KnowledgeStore {
     markRecheck(hashes: readonly string[]): Promise<void> {
         // The snapshot is dirty only when the set really changed (a repeated mark costs no write).
         return this.mutate(() => {
-            for (const h of hashes) if (!this.mem.recheck.has(h)) { this.mem.recheck.add(h); this.dirty = true; this.delta?.mark('recheck', [h]); }
+            for (const h of hashes) if (!this.mem.recheck.has(h)) { this.mem.recheck.add(h); this.schedule.dirty = true; this.delta?.mark('recheck', [h]); }
         }, false);
     }
 
@@ -354,7 +290,7 @@ export class LocalSnapshotStore implements KnowledgeStore {
     /** Forgets hashes a review has handled. */
     clearRecheck(hashes: readonly string[]): Promise<void> {
         return this.mutate(() => {
-            for (const h of hashes) if (this.mem.recheck.delete(h)) { this.dirty = true; this.delta?.mark('recheck', [h], true); }
+            for (const h of hashes) if (this.mem.recheck.delete(h)) { this.schedule.dirty = true; this.delta?.mark('recheck', [h], true); }
         }, false);
     }
 
@@ -378,7 +314,7 @@ export class LocalSnapshotStore implements KnowledgeStore {
         return this.mutate(() => {
             for (const h of this.mem.claimBody(hash, sourceRef)) this.evicted(h);
             this.delta?.mark('extracted', [hash]);
-            if (!this.log) this.dirty = true;
+            if (!this.log) this.schedule.dirty = true;
         }, false);
     }
 
@@ -394,7 +330,7 @@ export class LocalSnapshotStore implements KnowledgeStore {
             this.sync?.forget(hash);
             this.delta?.mark('extracted', [hash]);
             if (this.log) this.log.queue(hash, extracted);
-            else this.dirty = true;
+            else this.schedule.dirty = true;
         }, false);
     }
 
@@ -405,7 +341,7 @@ export class LocalSnapshotStore implements KnowledgeStore {
     private evicted(hash: string): void {
         this.delta?.mark('extracted', [hash], true);
         this.log?.unqueue(hash);
-        if (!this.log) this.dirty = true;
+        if (!this.log) this.schedule.dirty = true;
     }
 
     /** See {@link canonicalDump}. Static so it can reach private state without widening the instance's public surface. */

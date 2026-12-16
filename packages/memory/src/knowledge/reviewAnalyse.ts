@@ -11,6 +11,7 @@ import type { AnalyzerProgress, Extracted } from './model.js';
 import type { ReviewContext } from './reviewContext.js';
 import { reasonOf } from './reviewRunModel.js';
 import { analysisIdentity, analysisReusable } from './analysisReuse.js';
+import { cooperativeBudget, type CooperativeBudget } from './cooperative.js';
 
 /** The `path` an analyzer failure is recorded under. */
 export const analyzerFailurePath = (packId: string): string => `analyzer:${packId}`;
@@ -72,11 +73,21 @@ export async function runAnalyzers(c: ReviewContext): Promise<void> {
  * Writes only the outputs the store does not hold: an extract is named by its content hash, so a row already there is the same row.
  * The check is by KEY (`hasExtracted`: no body loaded, none retained); a store without it is simply written to. A held row that is
  * only the source's previous body (a revert A→B→A) is made current again, never left behind the newer one.
+ *
+ * Cooperative: a store that resolves in microtasks would make the whole loop one macrotask (thousands of outputs on a host's
+ * UI thread), so it hands the event loop back whenever `budget` is due, and stops after a pause once `c.args.signal` is aborted
+ * (the run is then marked aborted by its caller, so no analysis stamp is saved over the outputs left unstored).
  */
-async function storeAnalysed(c: ReviewContext, analysed: readonly Extracted[][]): Promise<void> {
-    const { store } = c.args;
+export async function storeAnalysed(
+    c: ReviewContext, analysed: readonly Extracted[][], budget: CooperativeBudget = cooperativeBudget(),
+): Promise<void> {
+    const { store, signal } = c.args;
     for (const packResults of analysed) {
         for (const ex of packResults) {
+            if (budget.due()) {
+                await budget.pause();
+                if (signal?.aborted) return;
+            }
             const standing = await store.hasExtracted?.(ex.sourceHash, ex.sourceRef);
             if (standing === 'current') continue;
             if (standing === 'held' && store.markExtractedCurrent) {

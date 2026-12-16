@@ -56,6 +56,17 @@ export interface RowPersistence {
     changedElsewhere?(): Promise<boolean>;
 }
 
+/**
+ * Inside a `batched` run, a row-persisted store applies its pending delta once it holds this many marked rows ({@link RowDelta.size}),
+ * not only on `checkpointMs`: the host commits a review as many bounded transactions (one apply = one transaction) instead of
+ * one that carries every body, fact and relation at batch end and blocks its thread. An apply may exceed it by the rows of the one
+ * mutation that crossed it: a mutation's rows are never split across applies.
+ *
+ * The bound counts ROWS, not bytes: an extract-body row can be far larger than a fact row, so an apply of 512 bodies is bigger
+ * than one of 512 facts. It bounds the number of statements per transaction, not its size.
+ */
+export const ROW_APPLY_CAP = 512;
+
 type Kind = 'scopes' | 'facts' | 'relations' | 'extracted' | 'recheck';
 const KINDS: readonly Kind[] = ['scopes', 'facts', 'relations', 'extracted', 'recheck'];
 type Marks = Record<Kind, Map<string, { key: readonly string[]; del: boolean }>>;
@@ -84,6 +95,9 @@ export class RowDelta {
 
     /** True when a mark is waiting for the next `apply`. */
     get pending(): boolean { return KINDS.some((k) => this.cur[k].size > 0); }
+
+    /** The rows waiting for the next `apply`: one per marked key, every kind (the last mark per key wins, so a re-marked row counts once). */
+    get size(): number { return KINDS.reduce((n, k) => n + this.cur[k].size, 0); }
 
     /** Swaps the marks out for one `apply`. They stay visible to `overlay` until `settle` or `restore`. */
     take(): TakenRows {

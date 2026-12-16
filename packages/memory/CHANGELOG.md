@@ -1,5 +1,21 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.102
+
+### Fixed — two host-thread stalls in a review (measured in VS Code extension-host profiles)
+
+- The review's analyzer-output store loop (`storeAnalysed`) is cooperative: it hands the event loop back whenever the `CooperativeBudget` (default ~12 ms) is due, and stops after a pause once the run's signal is aborted (the run is then marked aborted, so no analysis stamp is saved). A store answering in microtasks no longer turns thousands of `hasExtracted` / `putExtracted` calls into one macrotask.
+- A row-persisted `LocalSnapshotStore` (`opts.rows`) inside `batched` now also applies its pending delta once it holds `ROW_APPLY_CAP` (512) marked rows, awaited, instead of only on `checkpointMs`: a review reaches the host as many bounded transactions, not one batch-end transaction carrying every body, fact and relation. The bound counts ROWS, not bytes (an extract-body row is larger than a fact row). Every apply is still ONE `RowPersistence.apply`; a mutation's rows are never split across applies (an apply may exceed the cap by the rows of the one mutation that crossed it), so a scope row with its `lastDigest` still commits with its facts. A failed cap apply backs off `checkpointMs` and is written (and thrown) by the batch end, like a failed checkpoint; any successful apply ends the back-off, so `checkpointMs: Infinity` no longer disables the cap after one failure.
+- The row store's body `preload` checks the cooperative budget between its 64-hash chunks.
+- Internal: when the store persists (dirty flag, persist chain, checkpoints, row cap) moved to `stores/persistSchedule.ts`; the ports and options to `stores/snapshotPorts.ts` (re-exported unchanged).
+
+### Added
+
+- `ROW_APPLY_CAP` (from `./knowledge`).
+- `LocalSnapshotStoreOptions.onError(err)`: told about every failure the store recovers from on its own (a failed checkpoint or row-cap apply inside `batched`, a failed extract-log compaction at load), which were silent before.
+- `LocalSnapshotStoreOptions.reloadEveryMs` (row mode, default 0 = unchanged): a read checks `changedElsewhere` and reloads the whole store at most once per this many ms, so another window's frequent commits (one per `ROW_APPLY_CAP` rows) do not cost every window a whole-store reload each. A host sets it, e.g. to `checkpointMs`.
+- No storage format change.
+
 ## 2026.10.101
 
 ### Added — `toCardsCooperative`: cards without an event-loop stall

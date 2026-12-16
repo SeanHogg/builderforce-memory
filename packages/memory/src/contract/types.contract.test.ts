@@ -23,6 +23,7 @@ import type {
 } from '../knowledge/index.js';
 import type { dedupeSymbolEdges } from '../knowledge/index.js';
 import type { CooperativeBudget, toCards, toCardsCooperative } from '../knowledge/index.js';
+import type { ROW_APPLY_CAP } from '../knowledge/index.js';
 import type { IndexDoc as KnowledgeIndexDoc } from '../retrieval/knowledge-index/types.js';
 import type { PlannedFile, ListingReport } from '../knowledge/index.js';
 import type { ExtractFileArgs, PlanOptions, ReviewArgs, refreshPlan } from '../knowledge/index.js';
@@ -282,7 +283,11 @@ export type localSnapshotStore_factory_returns = Expect<Equal<ReturnType<typeof 
 export const rowPersistedStore = (rows: RowPersistence): LocalSnapshotStore => localSnapshotStore(undefined, { rows });
 export const rowPersistedStoreByConstructor = (rows: RowPersistence): LocalSnapshotStore => new LocalSnapshotStore(undefined, { rows });
 export const dumpsAStore = (store: LocalSnapshotStore): Promise<string> => canonicalDump(store);
-export type LocalSnapshotStoreOptions_keys = Expect<Equal<keyof LocalSnapshotStoreOptions, 'extractedLog' | 'rows' | 'now' | 'checkpointMs' | 'nowMs'>>;
+export type LocalSnapshotStoreOptions_keys = Expect<Equal<keyof LocalSnapshotStoreOptions, 'extractedLog' | 'rows' | 'now' | 'checkpointMs' | 'nowMs' | 'onError' | 'reloadEveryMs'>>;
+export type LocalSnapshotStoreOptions_onError = Expect<Equal<Parameters<NonNullable<LocalSnapshotStoreOptions['onError']>>, [err: unknown]>>;
+export type LocalSnapshotStoreOptions_reloadEveryMs = Expect<Equal<LocalSnapshotStoreOptions['reloadEveryMs'], number | undefined>>;
+// Inside a batch, a row-persisted store applies once its pending delta holds this many ROWS (not bytes); a literal, so a consumer may size its transactions by it.
+export type ROW_APPLY_CAP_value = Expect<Equal<typeof ROW_APPLY_CAP, 512>>;
 export type RowChange_shape = Expect<Equal<RowChange, {
     upserts: {
         scopes: ScopeRecord[]; facts: Array<[rootId: string, fact: StoredFact]>; relations: Array<[rootId: string, relation: StoredRelation]>;

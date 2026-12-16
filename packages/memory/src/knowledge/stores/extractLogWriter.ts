@@ -5,7 +5,7 @@
  */
 
 import type { Extracted } from '../model.js';
-import type { ExtractedLogPersistence } from './localSnapshotStore.js';
+import type { ExtractedLogPersistence } from './snapshotPorts.js';
 import type { RowMemory } from './rowMemory.js';
 import { compactedLogLine, parseLog } from './snapshotFormat.js';
 

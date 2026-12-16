@@ -8,6 +8,7 @@
  * `replaceWith` that installs it.
  */
 
+import { cooperativeBudget, type CooperativeBudget } from '../cooperative.js';
 import type { Extracted } from '../model.js';
 import { RowDelta, type RowPersistence } from './rowDelta.js';
 import { RowMemory } from './rowMemory.js';
@@ -23,6 +24,12 @@ export interface RowHost {
     inBatch(): boolean;
     /** A step is in flight on the persist chain. */
     busy(): boolean;
+    /** Millisecond clock of the reload window. */
+    nowMs(): number;
+    /** A changed-elsewhere check (and its whole-store reload) runs at most once per this many ms after a reload; 0: every read checks. */
+    reloadEveryMs: number;
+    /** Told about a changed-elsewhere check (or its reload) that failed; the read then answers from memory. */
+    onError?(err: unknown): void;
 }
 
 const PRELOAD_CHUNK = 64;
@@ -35,6 +42,8 @@ export class RowSync {
     private misses = new Set<string>();
     /** Counts reloads; a miss recorded by a read that started before a reload is dropped. */
     private generation = 0;
+    /** When memory was last replaced by a reload (`host.nowMs`); the changed-elsewhere check waits `reloadEveryMs` from it. */
+    private reloadedAt = Number.NEGATIVE_INFINITY;
 
     constructor(readonly rows: RowPersistence, private readonly host: RowHost) {}
 
@@ -71,19 +80,25 @@ export class RowSync {
         this.host.setMem(next);
         this.misses.clear();
         this.generation += 1;
+        this.reloadedAt = this.host.nowMs();
     }
 
-    /** Before a read: when another writer changed the store, load and install its rows, as ONE step on the persist chain. None inside a `batched` run; a failed check keeps memory. */
+    /**
+     * Before a read: when another writer changed the store, load and install its rows, as ONE step on the persist chain. None inside
+     * a `batched` run; a failed check keeps memory. Within `reloadEveryMs` of the last reload (this check's or an apply's `reloaded`)
+     * no check is made at all, so the host's changed-elsewhere state is not consumed: the first read after the window reloads.
+     */
     sync(): Promise<void> {
         const rows = this.rows;
         if (this.checking) return this.checking;
         // A read never waits on persistence (PRD 41 A10): while a persist step is in flight, answer from memory (the next read checks again; an apply's `reloaded` covers other writers).
         if (!rows.changedElsewhere || this.host.inBatch() || this.host.busy()) return Promise.resolve();
+        if (this.host.nowMs() - this.reloadedAt < this.host.reloadEveryMs) return Promise.resolve();
         this.checking =this.host.chain(async () => {
             if (!(await rows.changedElsewhere!())) return;
             const snap = await rows.load();
             if (snap) await this.host.enqueue(async () => this.replaceWith(snap));
-        }).catch(() => undefined).finally(() => { this.checking = undefined; });
+        }).catch((err: unknown) => { this.host.onError?.(err); }).finally(() => { this.checking = undefined; });
         return this.checking;
     }
 
@@ -100,10 +115,16 @@ export class RowSync {
         return now.extracted.get(hash);
     }
 
-    /** Reads the bodies of these hashes (those not in memory and not known misses), a chunk at a time. */
-    async preload(hashes: readonly string[]): Promise<void> {
+    /**
+     * Reads the bodies of these hashes (those not in memory and not known misses), a chunk at a time. A host whose `loadExtracted`
+     * answers synchronously resolves every chunk in microtasks, so the loop hands the event loop back between chunks once `budget` is due.
+     */
+    async preload(hashes: readonly string[], budget: CooperativeBudget = cooperativeBudget()): Promise<void> {
         const want = [...new Set(hashes)].filter((h) => !this.host.mem().extracted.has(h) && !this.misses.has(h));
-        for (let i = 0; i < want.length; i += PRELOAD_CHUNK) await Promise.all(want.slice(i, i + PRELOAD_CHUNK).map((h) => this.body(h)));
+        for (let i = 0; i < want.length; i += PRELOAD_CHUNK) {
+            if (budget.due()) await budget.pause();
+            await Promise.all(want.slice(i, i + PRELOAD_CHUNK).map((h) => this.body(h)));
+        }
     }
 
     /**
