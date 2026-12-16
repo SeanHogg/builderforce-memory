@@ -63,23 +63,31 @@ export class LocalSnapshotStore implements KnowledgeStore {
         this.rows = opts.rows;
         if (!this.rows && !persistence) throw new Error('LocalSnapshotStore: give a SnapshotPersistence or opts.rows');
         const nowMs = opts.nowMs ?? Date.now;
+        // THE one reporter of every failure the store recovers from (a failed checkpoint in the schedule, a failed changed-elsewhere
+        // check in RowSync, the log's compaction). Guarded: an `onError` that throws must never turn a recovered failure into an
+        // unhandled rejection, a rejected mutation that succeeded in memory, a failed read or a failed load. Its own throw is logged.
+        const report = (err: unknown): void => {
+            try {
+                opts.onError?.(err);
+            } catch (thrown) {
+                console.error('builderforce-memory: onError threw', thrown);
+            }
+        };
         this.sync = this.rows && new RowSync(this.rows, {
             mem: () => this.mem, setMem: (m) => { this.mem = m; }, enqueue: (t) => this.enqueue(t), chain: (s) => this.schedule.chain(s),
             inBatch: () => this.depth > 0, busy: () => this.schedule.busy, nowMs: () => nowMs(), reloadEveryMs: opts.reloadEveryMs ?? 0,
-            onError: (err) => opts.onError?.(err),
+            onError: report,
         });
         this.delta = this.sync?.delta;
         this.now = opts.now ?? (() => new Date().toISOString());
         this.log = !this.rows && opts.extractedLog ? new ExtractLogWriter(opts.extractedLog, (h) => this.mem.extracted.has(h)) : undefined;
-        // Every recovered failure reaches the host's `onError`: the log's compaction here, a failed checkpoint in the schedule, a failed changed-elsewhere check in RowSync.
-        const onError = opts.onError && ((err: unknown) => opts.onError!(err));
-        if (this.log) this.log.onError = onError;
+        if (this.log) this.log.onError = report;
         this.schedule = new PersistSchedule({
             ready: () => this.loaded,
             // The log goes first, so a snapshot that dropped a migrated cache never outlives its entries.
             beforeWrite: async () => { await this.log?.flush(); },
             write: () => (this.sync ? this.sync.apply() : this.persistence!.write(this.mem.serialize(this.log ? undefined : this.mem.extracted))),
-        }, this.delta, { nowMs: () => nowMs(), checkpointMs: opts.checkpointMs ?? 30_000 }, onError);
+        }, this.delta, { nowMs: () => nowMs(), checkpointMs: opts.checkpointMs ?? 30_000 }, report);
     }
 
     /** Loads once; every later call is a no-op, so reads never wait on the mutation queue after the first. */

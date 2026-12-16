@@ -1,5 +1,12 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.103
+
+### Fixed — an `onError` that throws can no longer break the store
+
+- `LocalSnapshotStore` reports every recovered failure through ONE guarded reporter: an `onError` that throws is caught and logged (`console.error('builderforce-memory: onError threw', …)`), so it never becomes an unhandled rejection from a background checkpoint, a rejected mutation that already succeeded in memory, a failed read or a failed load.
+- The `onError` list now names every case: a failed checkpoint or row-cap apply inside `batched`, a failed extract-log compaction at load, and in row mode a failed `changedElsewhere` check or its reload (the read answers from memory; the next read checks again). That last case was already reported in 2026.10.102 but missing from its notes.
+
 ## 2026.10.102
 
 ### Fixed — two host-thread stalls in a review (measured in VS Code extension-host profiles)

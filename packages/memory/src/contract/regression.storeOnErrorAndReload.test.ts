@@ -10,6 +10,7 @@ import type { Extracted, ScopeRecord, StoredFact } from '../knowledge/model.js';
 import {
     LocalSnapshotStore, type ExtractedLogPersistence, type KnowledgeSnapshot, type RowPersistence, type SnapshotPersistence,
 } from '../knowledge/stores/localSnapshotStore.js';
+import { ROW_APPLY_CAP } from '../knowledge/stores/rowDelta.js';
 
 const SCOPE: ScopeRecord = { rootId: 'a', title: 'A', packs: ['docs'] };
 const fact = (key: string): StoredFact => ({ key, content: `c:${key}`, source: 's', importance: 0.5, origin: 'model', fileAnchors: [] });
@@ -48,6 +49,71 @@ describe('regression: LocalSnapshotStore reports the failures it recovers from (
         // The skip is kept: the next read checks again (and reports again), still answering from memory.
         expect((await store.facts({ rootId: 'b' })).map((f) => f.key)).toEqual(['claim:held']);
         expect(errors).toEqual([failure, failure]);
+    });
+});
+
+/** Row host whose next `failNext` applies throw. */
+function failingRows(): RowPersistence & { failNext: number; applies: number } {
+    const r = {
+        failNext: 0, applies: 0,
+        async load() { return undefined; },
+        async apply() {
+            r.applies += 1;
+            if (r.failNext > 0) { r.failNext -= 1; throw new Error('disk full'); }
+            return { generation: r.applies };
+        },
+    };
+    return r;
+}
+
+const body = (i: number): Extracted[] => [{ sourceRef: `src:a::f${i}.md`, sourceHash: `h${i}`, nodes: [], edges: [], keys: [] }] as unknown as Extracted[];
+const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+
+describe('regression: an onError that throws never breaks the store', () => {
+    let unhandled: unknown[];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    beforeEach(() => {
+        unhandled = [];
+        process.on('unhandledRejection', onUnhandled);
+    });
+    afterEach(() => {
+        process.off('unhandledRejection', onUnhandled);
+        vi.restoreAllMocks();
+    });
+    const spyConsoleError = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const throwingOnError = () => { throw new Error('onError threw'); };
+
+    it('regression: an onError that throws during a background checkpoint causes no unhandled rejection (its throw is logged)', async () => {
+        const logged = spyConsoleError();
+        const rows = failingRows();
+        rows.failNext = 1;
+        let clock = 0;
+        const store = new LocalSnapshotStore(undefined, { rows, nowMs: () => clock, checkpointMs: 10, onError: throwingOnError });
+        await store.batched(async () => {
+            clock = 20; // past checkpointMs: the next mutation starts a BACKGROUND checkpoint
+            await store.putExtracted('h0', body(0));
+            await settle();
+            expect(rows.applies).toBe(1); // the background checkpoint ran and failed
+        });
+        await settle();
+        expect(unhandled).toEqual([]);
+        expect(logged).toHaveBeenCalledWith('builderforce-memory: onError threw', expect.any(Error));
+        expect(rows.applies).toBe(2); // the batch end wrote it
+    });
+
+    it('regression: an onError that throws during a cap apply still lets the crossing mutation resolve', async () => {
+        const logged = spyConsoleError();
+        const rows = failingRows();
+        rows.failNext = 1;
+        const store = new LocalSnapshotStore(undefined, { rows, nowMs: () => 0, onError: throwingOnError });
+        await store.batched(async () => {
+            for (let i = 0; i < ROW_APPLY_CAP; i++) await store.putExtracted(`h${i}`, body(i)); // the last one crosses the cap: awaited apply fails
+            expect(rows.applies).toBe(1);
+        });
+        await settle();
+        expect(unhandled).toEqual([]);
+        expect(logged).toHaveBeenCalledTimes(1);
+        expect(rows.applies).toBe(2);
     });
 });
 
