@@ -6,6 +6,7 @@
  *     commit; a read checks `changedElsewhere` (and reloads) at most once per window. An apply's own `reloaded` still installs.
  */
 
+import { jest } from '@jest/globals';
 import type { Extracted, ScopeRecord, StoredFact } from '../knowledge/model.js';
 import {
     LocalSnapshotStore, type ExtractedLogPersistence, type KnowledgeSnapshot, type RowPersistence, type SnapshotPersistence,

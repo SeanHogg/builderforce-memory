@@ -1,8 +1,8 @@
 # Changelog — @seanhogg/builderforce-memory
 
-## 2026.10.104
+## 2026.10.105
 
-2026.10.103 was tagged but never published: its new regression test called Vitest's `vi.spyOn` under Jest, so the release run failed before publishing. 2026.10.104 carries the same changes with the test fixed.
+2026.10.103 and 2026.10.104 were tagged but never published: the new regression test used a spy global that this package's ESM Jest does not define (`vi`, then `jest`), so both release runs failed before publishing. 2026.10.105 carries the same changes with the test importing `jest` from `@jest/globals`.
 
 ### Fixed — an `onError` that throws can no longer break the store
 
