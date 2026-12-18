@@ -63,12 +63,14 @@ export class ExtractRefs {
      * nor previous for any source: the caller evicts them.
      */
     put(hash: string, entries: readonly Extracted[], prior?: readonly Extracted[]): string[] {
-        const before = new Map((prior ?? []).filter((e) => typeof e?.sourceRef === 'string').map((e) => [e.sourceRef, canonicalJson(e)] as const));
+        const before = new Map((prior ?? []).filter((e) => typeof e?.sourceRef === 'string').map((e) => [e.sourceRef, e] as const));
         const present = new Set(sourceRefsOf(entries).map((r) => sourceIdentity(hash, r)));
         const claims = new Set<string>();
         for (const e of entries) {
             if (typeof e?.sourceRef !== 'string' || !e.sourceRef) continue;
-            if (before.get(e.sourceRef) !== canonicalJson(e)) claims.add(sourceIdentity(hash, e.sourceRef));
+            // Identity first; canonicalJson only for an entry that is a different object.
+            const previous = before.get(e.sourceRef);
+            if (previous !== e && (!previous || canonicalJson(previous) !== canonicalJson(e))) claims.add(sourceIdentity(hash, e.sourceRef));
         }
         const touched = new Set<string>();
         // A source whose entry left this body is no longer current at it.

@@ -1,5 +1,14 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.107
+
+### Changed — knowledge store re-put compares entries by identity first (upstreamed from a Builderforce.ai patch)
+
+- No behaviour change for dense `Extracted[]` input, which is the only input any caller produces.
+  `LocalSnapshotStore.putExtracted`'s re-put skip and `ExtractRefs.put`'s claim check compare entries element-wise, identity first, with
+  `canonicalJson` only for an entry that is a different object, instead of `canonicalJson` over the whole extracted array. Pinned by
+  `src/contract/regression.extractRePut.test.ts`.
+
 ## 2026.10.106 — BREAKING
 
 ### Added — `@seanhogg/builderforce-memory/tool-contract`: the one memory tool contract (MEM-G117)

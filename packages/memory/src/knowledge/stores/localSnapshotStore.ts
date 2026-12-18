@@ -331,7 +331,8 @@ export class LocalSnapshotStore implements KnowledgeStore {
             // The same entry again (a second pass re-puts what the first stored) is skipped: no append, no dirty snapshot, and no
             // claim — a re-put never makes the files of a shared body current at it again (extractRefs.ts).
             const prior = this.mem.extracted.get(hash);
-            if (prior && canonicalJson(prior) === canonicalJson(extracted)) return;
+            // Compared entry by entry, identity first: canonicalJson of the whole (large) array on every re-put was the hot cost.
+            if (prior && prior.length === extracted.length && prior.every((entry, i) => entry === extracted[i] || canonicalJson(entry) === canonicalJson(extracted[i]))) return;
             // Only the entries new or changed against `prior` become current; bodies no longer current or previous for any source
             // leave memory here, and the cache's persistence below.
             for (const h of this.mem.putBody(hash, extracted)) this.evicted(h);
