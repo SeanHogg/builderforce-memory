@@ -9,8 +9,13 @@
  * the Builderforce API's memory recall, its eval scorer and the cloud repo map all read
  * these, rather than each keeping a list that drifts.
  *
+ * The tokenizing loop itself is the shared pipeline in `contentTokenPipeline.ts` (MEM-G121);
+ * this module owns only the recall policy over it.
+ *
  * Pure and dependency-free: safe in a Worker, in Node, and in a browser bundle.
  */
+
+import { analyzeContent, type ContentTokenPolicy } from './contentTokenPipeline.js';
 
 /** English function words plus the code-question filler ("use", "need"). */
 const ENGLISH_STOPWORDS = [
@@ -120,34 +125,22 @@ export function foldPlural(word: string): string {
     return word.length > 3 && word.endsWith('s') && !/(?:ss|us|is)$/.test(word) ? word.slice(0, -1) : word;
 }
 
-/** Runs of Unicode letters, combining marks and digits — the words of any script (marks keep Devanagari, Thai, … words whole). */
-const WORD_RUN = /[\p{L}\p{M}\p{N}]+/gu;
-/** A run made only of digits: kept even at one character ("python 3"). */
-const NUMBER = /^\p{N}+$/u;
 /**
- * Scripts written without spaces between words. Script_Extensions, not Script, so the
- * characters those scripts share (the long-vowel mark ー, the iteration mark 々) stay
- * inside the run instead of splitting it.
+ * The recall analyzer's policy over the shared pipeline ({@link analyzeContent}): NFKC then
+ * lowercase; runs of Unicode letters, combining marks and digits (marks keep Devanagari, Thai, …
+ * words whole); Chinese/Japanese as bigrams; a lone digit kept; a word dropped when it OR its
+ * plural-folded form is a stopword; no length cap (recall terms are never stored).
  */
-const UNSPACED = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+/u;
-/** A word run split into its unspaced-script and spaced-script segments. */
-const SEGMENT = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+|[^\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+/gu;
-
-/** An unspaced-script segment as overlapping character bigrams (a lone character is its own term). */
-function bigrams(segment: string): string[] {
-    const chars = [...segment];
-    if (chars.length === 1) return chars;
-    const out: string[] = [];
-    for (let i = 0; i + 1 < chars.length; i++) out.push(chars[i]! + chars[i + 1]!);
-    return out;
-}
-
-/** A spaced-script word as its term, or null when it is noise or a stopword (raw or folded). */
-function wordTerm(word: string): string | null {
-    if ([...word].length < 2 && !NUMBER.test(word)) return null;
-    const folded = foldPlural(word);
-    return RECALL_STOPWORDS.has(word) || RECALL_STOPWORDS.has(folded) ? null : folded;
-}
+const RECALL_POLICY: ContentTokenPolicy = {
+    normalization: 'nfkc-then-lower',
+    wordRun: /[\p{L}\p{M}\p{N}]+/gu,
+    bigramUnspacedScripts: true,
+    keepSingleDigit: true,
+    stopwords: RECALL_STOPWORDS,
+    stopwordAfterStem: true,
+    stem: foldPlural,
+    maxTermLength: Number.POSITIVE_INFINITY,
+};
 
 /**
  * Every content term of `text`, in order and with repeats (so BM25 can count frequency).
@@ -162,16 +155,5 @@ function wordTerm(word: string): string | null {
  * function for queries and documents.
  */
 export function contentTokens(text: string): string[] {
-    const out: string[] = [];
-    for (const run of text.normalize('NFKC').toLowerCase().match(WORD_RUN) ?? []) {
-        for (const segment of run.match(SEGMENT) ?? []) {
-            if (UNSPACED.test(segment)) {
-                out.push(...bigrams(segment));
-            } else {
-                const term = wordTerm(segment);
-                if (term !== null) out.push(term);
-            }
-        }
-    }
-    return out;
+    return analyzeContent(text, RECALL_POLICY);
 }

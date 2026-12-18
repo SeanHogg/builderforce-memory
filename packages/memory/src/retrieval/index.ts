@@ -11,6 +11,7 @@
 export { cosineSimilarity, jaccardSimilarity, tokenize } from '../similarity/index.js';
 
 export { RECALL_STOPWORDS, contentTokens, foldPlural } from './recallTerms.js';
+export { webIndexTokens, WEB_INDEX_TOKENIZER_VERSION, WEB_INDEX_MAX_TERM_LENGTH } from './webIndexTerms.js';
 export {
     RECALL_RELEVANCE_FLOORS,
     RECALL_MAX_QUERY_TERMS,

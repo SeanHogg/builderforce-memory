@@ -66,7 +66,9 @@ import type {
 import type {
     RecallBaseline, RecallBaselineSystem, RecallBenchmarkCase, RecallBenchmarkReport, RecallHit, RecallSystemMetrics, RecallSystemSpec,
 } from '../eval/index.js';
-import type { RECALL_STOPWORDS, contentTokens, foldPlural } from '../retrieval/index.js';
+import type {
+    RECALL_STOPWORDS, WEB_INDEX_MAX_TERM_LENGTH, WEB_INDEX_TOKENIZER_VERSION, contentTokens, foldPlural, webIndexTokens,
+} from '../retrieval/index.js';
 import type {
     RECALL_MAX_QUERY_TERMS, RECALL_RELEVANCE_FLOORS, RelevanceAccessors, RelevanceFloors, clearsRelevanceFloor, filterRelevant,
     isListingQuery, recallQueryTerms, relevancePredicate, requiredTermMatches, termMatches,
@@ -660,6 +662,12 @@ export type RecallBaselineSystem_noAnswerAccuracy_nullable = Expect<Equal<Recall
 export type RECALL_STOPWORDS_type = Expect<Equal<typeof RECALL_STOPWORDS, ReadonlySet<string>>>;
 export type contentTokens_signature = Expect<Equal<typeof contentTokens, (text: string) => string[]>>;
 export type foldPlural_signature = Expect<Equal<typeof foldPlural, (word: string) => string>>;
+
+// The persisted web-search index analyzer (MEM-G121): the Builderforce API writes these terms to web_search_terms.
+// The constants are literal types, so a change to either is a contract change here, not only a test diff.
+export type webIndexTokens_signature = Expect<Equal<typeof webIndexTokens, (text: string) => string[]>>;
+export type WEB_INDEX_TOKENIZER_VERSION_type = Expect<Equal<typeof WEB_INDEX_TOKENIZER_VERSION, 2>>;
+export type WEB_INDEX_MAX_TERM_LENGTH_type = Expect<Equal<typeof WEB_INDEX_MAX_TERM_LENGTH, 128>>;
 
 // The recall relevance floor (MEM-G001 / MEM-G125): the Builderforce API and offline VS Code recall apply this one floor.
 export type RECALL_RELEVANCE_FLOORS_type = Expect<Equal<

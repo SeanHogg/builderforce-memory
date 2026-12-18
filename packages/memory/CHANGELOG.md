@@ -1,5 +1,19 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.112
+
+### Added — `./retrieval`: the persisted web-search analyzer on the shared content-token pipeline (MEM-G121)
+
+- The Builderforce API kept a second prose tokenizer for the web-search index (`api/src/domain/webSearch/textIndex.ts` `tokenize`). It now runs on the same pipeline as `contentTokens`. The pipeline is new and internal (`src/retrieval/contentTokenPipeline.ts`): normalise, split into word runs, segment, admit by length, drop stopwords, stem, cap the length. Each analyzer is one policy value over it. There is no second loop.
+- New runtime names in `./retrieval`:
+  - `webIndexTokens(text: string): string[]`: the web index terms. Identical to API analyzer version 2.
+  - `WEB_INDEX_TOKENIZER_VERSION` (`2`): bumped on any change to the web policy. It starts at 2 to continue the API's `WEB_SEARCH_ANALYZER_VERSION`, so adopting it keeps the stored fingerprint.
+  - `WEB_INDEX_MAX_TERM_LENGTH` (`128`): the longest term, in UTF-16 code units (`web_search_terms.term varchar(128)`).
+- The policy differences are kept on purpose because each one changes stored terms. They are documented in `webIndexTerms.ts`: lowercase before NFKC; combining marks split a run; one CJK run instead of bigrams; no lone digits; the stopword test on the raw word only; the -ing/-ied/-ies/-ed/-es/-s stemmer; and the UTF-16 length cap applied after stemming.
+- Analyzer identity is `WEB_INDEX_TOKENIZER_VERSION` plus a digest of `RECALL_STOPWORDS` (a host fingerprints the set itself, as the API does).
+- `contentTokens` output is unchanged. It now delegates to the shared pipeline. The pipeline, its policy type and the web stemmer are not exported.
+- Additive only: no name is removed and there is no storage format change. Pinned in `src/contract/types.contract.test.ts` and `exports.snapshot.json`. Tests: `tests/retrieval-contentTokenPipeline.parity.test.ts` compares both profiles with frozen copies of the pre-change implementations over a fixed corpus and 5,000 seeded mixed-script texts.
+
 ## 2026.10.111
 
 ### Added — `KnowledgeIndex.journal` / `restore`: undo only the touched cards (MEM-09)

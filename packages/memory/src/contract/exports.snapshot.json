@@ -666,6 +666,8 @@
     "RECALL_STOPWORDS",
     "RRF_DEFAULT_K",
     "Sha256",
+    "WEB_INDEX_MAX_TERM_LENGTH",
+    "WEB_INDEX_TOKENIZER_VERSION",
     "applyTemporalDecayToScore",
     "assertVector",
     "autoIndex",
@@ -737,7 +739,8 @@
     "textMaximalMarginalRelevance",
     "toDecayLambda",
     "toUnit",
-    "tokenize"
+    "tokenize",
+    "webIndexTokens"
   ],
   "./stats": [
     "RATE_CREDIBLE_MASS",
