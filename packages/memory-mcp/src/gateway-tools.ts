@@ -4,7 +4,7 @@
  * never see them.
  */
 
-import { fail, ok, type MemoryTool } from "./tool-core.js";
+import { failTool, ok, type MemoryTool } from "./tool-core.js";
 
 /** Snapshot shape returned by GET /llm/v1/builder-insights. */
 interface BuilderInsightsSnapshot {
@@ -65,7 +65,7 @@ export function appendGatewayCostTools(tools: MemoryTool[], gatewayUrl: string, 
                 if (s.tip) lines.push(`• Tip: ${s.tip}`);
                 return ok(lines.join("\n"));
             } catch (err) {
-                return fail(`token_usage failed: ${String(err)}`);
+                return failTool("token_usage", err);
             }
         },
     });
@@ -92,7 +92,7 @@ export function appendGatewayCostTools(tools: MemoryTool[], gatewayUrl: string, 
                 }
                 return ok(out.join("\n"));
             } catch (err) {
-                return fail(`model_efficiency failed: ${String(err)}`);
+                return failTool("model_efficiency", err);
             }
         },
     });

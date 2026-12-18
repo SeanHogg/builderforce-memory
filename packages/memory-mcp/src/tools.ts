@@ -21,7 +21,15 @@ import { appendCompactionTools } from "./compaction-tools.js";
 import { buildExperienceTools } from "./experience/tools.js";
 import type { ExperienceHost } from "./experience/host.js";
 import { appendGatewayCostTools } from "./gateway-tools.js";
-import { clip, fail, ok, type MemoryTool, type ToolResult } from "./tool-core.js";
+import { failTool, ok, type MemoryTool, type ToolResult } from "./tool-core.js";
+import {
+    formatMemoryHit,
+    memoryArgsError,
+    memoryForgotText,
+    memoryRememberedText,
+    type UnsupportedMemoryParams,
+} from "@seanhogg/builderforce-memory/tool-contract";
+import { memoryZodShape } from "./tool-contract-zod.js";
 
 export type { MemoryTool, ToolResult } from "./tool-core.js";
 
@@ -76,21 +84,21 @@ const RANKER_LINE: Record<RecallMethod, string> = {
 };
 
 /** A stub whose original is gone is surfaced WITH the label, never as a plain fact. */
-const lostLabel = (h: RecallHit): string => (h.contentLost ? ` ${CONTENT_LOST_LABEL}` : "");
+const hitLabel = (h: RecallHit): string | undefined => (h.contentLost ? CONTENT_LOST_LABEL : undefined);
 
 function renderHits(hits: RecallHit[], maxChars: number, method?: RecallMethod): string {
     const ranker = method ? `\n${RANKER_LINE[method]}` : "";
     if (hits.length === 0) return `No matching memories.${ranker}`;
-    return (
-        hits
-            .map((h) => {
-                const tags = h.tags?.length ? ` tags=[${h.tags.join(", ")}]` : "";
-                const score = h.score != null ? ` score=${h.score.toFixed(3)}` : "";
-                return `• ${h.key}${score}${tags}${lostLabel(h)}\n  ${clip(h.content, maxChars)}`;
-            })
-            .join("\n") + ranker
-    );
+    return hits.map((h) => formatMemoryHit({ ...h, label: hitLabel(h) }, maxChars)).join("\n") + ranker;
 }
+
+/**
+ * What this server cannot honour of the canonical contract (`tool-contract.ts`): rejected, never
+ * dropped. The backend keeps one flat store with no visibility levels, so `scope` has nothing to bind to.
+ */
+const UNSUPPORTED_REMEMBER: UnsupportedMemoryParams = {
+    scope: "this memory server keeps one flat store; omit scope.",
+};
 
 /**
  * Recall through the backend's BEST available path: `recallRanked` when the backend
@@ -125,25 +133,18 @@ export function buildMemoryTools(backend: MemoryBackend, opts: MemoryToolsOption
                 "preferences, project decisions, or facts learned in earlier sessions — instead of " +
                 "assuming that context is already in your prompt. Returns a small ranked set, not the " +
                 "whole store.",
-            inputSchema: {
-                query: z.string().describe("What to look for — a question, topic, or keywords."),
-                topK: z
-                    .number()
-                    .int()
-                    .min(1)
-                    .max(maxResults)
-                    .optional()
-                    .describe(`How many memories to return (max ${maxResults}).`),
-            },
+            inputSchema: memoryZodShape("memory_recall", { limitMax: maxResults }),
             handler: async (args) => {
                 try {
+                    const rejected = memoryArgsError("memory_recall", args);
+                    if (rejected) return failTool("memory_recall", rejected);
                     const query = String(args["query"] ?? "");
-                    if (!query.trim()) return fail("query is required.");
-                    const k = Math.min(maxResults, Number(args["topK"] ?? maxResults));
-                    const ranked = await rankedRecall(backend, query, k);
+                    if (!query.trim()) return failTool("memory_recall", "query is required.");
+                    const limit = Math.min(maxResults, Number(args["limit"] ?? maxResults));
+                    const ranked = await rankedRecall(backend, query, limit);
                     return ok(renderHits(ranked.hits.slice(0, maxResults), maxContent, ranked.method));
                 } catch (err) {
-                    return fail(`recall failed: ${String(err)}`);
+                    return failTool("memory_recall", err);
                 }
             },
         },
@@ -159,13 +160,14 @@ export function buildMemoryTools(backend: MemoryBackend, opts: MemoryToolsOption
             handler: async (args) => {
                 try {
                     const key = String(args["key"] ?? "");
-                    if (!key) return fail("key is required.");
+                    if (!key) return failTool("memory_get", "key is required.");
                     const hit = await backend.get(key);
+                    // The contract's one hit line, unclipped (this tool returns the full value), key + label only.
                     return hit
-                        ? ok(`• ${hit.key}${lostLabel(hit)}\n  ${hit.content}`)
+                        ? ok(formatMemoryHit({ key: hit.key, content: hit.content, label: hitLabel(hit) }, Number.POSITIVE_INFINITY))
                         : ok(`No memory found for key "${key}".`);
                 } catch (err) {
-                    return fail(`get failed: ${String(err)}`);
+                    return failTool("memory_get", err);
                 }
             },
         },
@@ -188,12 +190,12 @@ export function buildMemoryTools(backend: MemoryBackend, opts: MemoryToolsOption
             handler: async (args) => {
                 try {
                     const tag = String(args["tag"] ?? "");
-                    if (!tag) return fail("tag is required.");
+                    if (!tag) return failTool("memory_recall_by_tag", "tag is required.");
                     const limit = Math.min(maxResults, Number(args["limit"] ?? maxResults));
                     const hits = await backend.recallByTag(tag, limit);
                     return ok(renderHits(hits, maxContent));
                 } catch (err) {
-                    return fail(`recall_by_tag failed: ${String(err)}`);
+                    return failTool("memory_recall_by_tag", err);
                 }
             },
         },
@@ -208,18 +210,17 @@ export function buildMemoryTools(backend: MemoryBackend, opts: MemoryToolsOption
                 "a user preference, a project constraint, a decision and its rationale. Keep keys stable " +
                 "and descriptive (e.g. 'user.preferred-language') so the same fact overwrites rather than " +
                 "duplicating.",
-            inputSchema: {
-                key: z.string().describe("Stable, descriptive identifier; reusing a key overwrites it."),
-                content: z.string().describe("The fact to store."),
-                tags: z.array(z.string()).optional().describe("Optional grouping tags."),
-                importance: z.number().min(0).max(1).optional().describe("Importance 0–1 (default 0.5)."),
-                ttlMs: z.number().int().positive().optional().describe("Optional time-to-live in ms."),
-            },
+            inputSchema: memoryZodShape("memory_remember", {
+                unsupported: UNSUPPORTED_REMEMBER,
+                notes: { key: "Reusing a key overwrites it." },
+            }),
             handler: async (args) => {
                 try {
+                    const rejected = memoryArgsError("memory_remember", args, UNSUPPORTED_REMEMBER);
+                    if (rejected) return failTool("memory_remember", rejected);
                     const key = String(args["key"] ?? "");
                     const content = String(args["content"] ?? "");
-                    if (!key || !content) return fail("key and content are required.");
+                    if (!key || !content) return failTool("memory_remember", "key and content are required.");
                     await backend.remember!({
                         key,
                         content,
@@ -227,9 +228,9 @@ export function buildMemoryTools(backend: MemoryBackend, opts: MemoryToolsOption
                         importance: args["importance"] as number | undefined,
                         ttlMs: args["ttlMs"] as number | undefined,
                     });
-                    return ok(`Remembered "${key}".`);
+                    return ok(memoryRememberedText(key));
                 } catch (err) {
-                    return fail(`remember failed: ${String(err)}`);
+                    return failTool("memory_remember", err);
                 }
             },
         });
@@ -243,17 +244,17 @@ export function buildMemoryTools(backend: MemoryBackend, opts: MemoryToolsOption
             name: "memory_forget",
             effect: "write",
             description: "Delete a memory by key. Use to remove a fact that is now wrong or obsolete.",
-            inputSchema: {
-                key: z.string().describe("The exact memory key to delete."),
-            },
+            inputSchema: memoryZodShape("memory_forget", { notes: { key: "The exact memory key to delete." } }),
             handler: async (args) => {
                 try {
+                    const rejected = memoryArgsError("memory_forget", args);
+                    if (rejected) return failTool("memory_forget", rejected);
                     const key = String(args["key"] ?? "");
-                    if (!key) return fail("key is required.");
+                    if (!key) return failTool("memory_forget", "key is required.");
                     await backend.forget!(key);
-                    return ok(`Forgot "${key}".`);
+                    return ok(memoryForgotText(key));
                 } catch (err) {
-                    return fail(`forget failed: ${String(err)}`);
+                    return failTool("memory_forget", err);
                 }
             },
         });

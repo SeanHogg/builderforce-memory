@@ -1,6 +1,6 @@
 {
   "name": "@seanhogg/builderforce-memory-mcp",
-  "version": "2026.10.105",
+  "version": "2026.10.106",
   "mcpName": "io.github.SeanHogg/builderforce-memory",
   "description": "BuilderForce Agent Memory — MCP transport. Exposes @seanhogg/builderforce-memory to any MCP client (Claude Agent SDK in-process, stdio, or HTTP) over a pluggable MemoryBackend, with token-saving fetch-on-demand recall.",
   "type": "module",
@@ -35,7 +35,7 @@
   ],
   "scripts": {
     "build": "tsc",
-    "test": "tsc && node --test tests/install.test.mjs tests/tools.test.mjs tests/http.test.mjs tests/compaction.test.mjs tests/recall-method.test.mjs tests/experience.test.mjs tests/experience-export.test.mjs tests/lossless.test.mjs tests/mcp-catalog.test.mjs tests/shared-mcp.test.mjs",
+    "test": "tsc && node --test tests/install.test.mjs tests/tools.test.mjs tests/tool-failure.test.mjs tests/http.test.mjs tests/compaction.test.mjs tests/recall-method.test.mjs tests/experience.test.mjs tests/experience-export.test.mjs tests/lossless.test.mjs tests/mcp-catalog.test.mjs tests/shared-mcp.test.mjs tests/tool-contract.test.mjs",
     "lint": "eslint src/",
     "prepublishOnly": "npm run build"
   },
@@ -63,19 +63,16 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@seanhogg/builderforce-mcp": "0.1.1",
+    "@seanhogg/builderforce-memory": "workspace:^",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
     "@anthropic-ai/claude-agent-sdk": ">=0.1.0",
-    "@seanhogg/builderforce-memory": "^2026.10.73",
     "@seanhogg/builderforce-memory-engine": "^2026.10.62",
     "fake-indexeddb": "^6.0.0"
   },
   "peerDependenciesMeta": {
     "@anthropic-ai/claude-agent-sdk": {
-      "optional": true
-    },
-    "@seanhogg/builderforce-memory": {
       "optional": true
     },
     "@seanhogg/builderforce-memory-engine": {
@@ -87,7 +84,6 @@
   },
   "devDependencies": {
     "@anthropic-ai/claude-agent-sdk": ">=0.1.0",
-    "@seanhogg/builderforce-memory": "workspace:*",
     "@seanhogg/builderforce-memory-engine": "workspace:*",
     "@types/node": "^20.0.0",
     "@typescript-eslint/eslint-plugin": "^8.72.1",

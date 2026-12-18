@@ -1,7 +1,6 @@
 import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
-import { z } from "zod";
 import type { MemoryBackend } from "../backend.js";
-import { fail } from "../tool-core.js";
+import { fail, toolInputSchema } from "../tool-core.js";
 import { buildMemoryTools, type MemoryToolsOptions } from "../tools.js";
 
 type NameCodec = (source: string, tool: string) => string;
@@ -12,7 +11,8 @@ function bindMemoryTool(tool: ReturnType<typeof buildMemoryTools>[number], adver
     const name = tool.advertisedName
         ? advertiseName?.("memory", tool.advertisedName) ?? tool.advertisedName
         : legacyAdvertisedName;
-    const schema = z.object(tool.inputSchema);
+    // Loose, so an unadvertised key reaches the handler and is rejected with the contract's text, not stripped.
+    const schema = toolInputSchema(tool);
     return {
         name,
         legacyName,

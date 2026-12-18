@@ -5,7 +5,8 @@
  */
 
 import type { CallToolResult } from "@seanhogg/builderforce-mcp/protocol";
-import type { z } from "zod";
+import { z } from "zod";
+import { memoryFailureText } from "@seanhogg/builderforce-memory/tool-contract";
 
 /** The MCP CallToolResult shape both server frameworks expect. */
 export interface ToolResult extends CallToolResult {
@@ -24,6 +25,16 @@ export interface MemoryTool {
     handler: (args: Record<string, unknown>) => Promise<ToolResult>;
 }
 
+/**
+ * The input schema EVERY transport registers for `tool` (catalog, MCP `registerTool`, Agent-SDK `tool`):
+ * its raw shape as a LOOSE object. A strict or stripping object would drop a key the tool does not
+ * advertise before the handler runs, so a renamed (`topK`) or unsupported (`scope`) parameter would be
+ * ignored silently; loose, it reaches the handler, which rejects it with the memory contract's text.
+ */
+export function toolInputSchema(tool: Pick<MemoryTool, "inputSchema">) {
+    return z.looseObject(tool.inputSchema);
+}
+
 export function clip(s: string, n: number): string {
     return s.length <= n ? s : `${s.slice(0, n)}…`;
 }
@@ -34,6 +45,11 @@ export function ok(text: string): ToolResult {
 
 export function fail(text: string): ToolResult {
     return { content: [{ type: "text", text }], isError: true };
+}
+
+/** The one error text for a tool whose handler threw: `<tool> failed: <error>`. */
+export function failTool(name: string, err: unknown): ToolResult {
+    return fail(memoryFailureText(name, err));
 }
 
 /** A structured result, as indented JSON — for tools a program reads as well as a model. */

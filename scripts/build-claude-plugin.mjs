@@ -120,7 +120,8 @@ re-inject the same facts on every turn.
 
 ## Tools
 
-\`memory_recall\`, \`memory_get\`, \`memory_recall_by_tag\`, \`memory_remember\`, \`memory_forget\`.
+\`memory_recall(query, [limit])\`, \`memory_get\`, \`memory_recall_by_tag\`, \`memory_remember(key, content, [tags], [importance], [ttlMs])\`, \`memory_forget\`.
+\`ttlMs\` is milliseconds. \`topK\`, \`k\` and \`ttl_days\` were renamed (see [CHANGELOG.md](CHANGELOG.md)).
 
 ## Where memory lives
 

@@ -42,6 +42,23 @@ the description is what drives should-call rate. Pair this with prompt caching (
 the tool set identical across tenants so the cached prefix survives) and context
 editing (prune stale recalled facts) for the full win.
 
+## The tool contract (v2)
+
+`memory_recall`, `memory_remember` and `memory_forget` are defined ONCE, in
+[`packages/memory/src/tool-contract`](../memory/src/tool-contract/index.ts) (published as
+`@seanhogg/builderforce-memory/tool-contract`, no dependencies, re-exported from this package). This server, the Builderforce agent-tools registry and the `memory-lancedb` plugin all
+build their schemas from it, so the three never drift.
+
+| Tool | Parameters (camelCase) |
+| --- | --- |
+| `memory_recall` | `query` (required), `limit` |
+| `memory_remember` | `key`, `content` (required), `tags`, `importance`, `ttlMs` (milliseconds, at most 365 days), `scope` |
+| `memory_forget` | `key` (required) |
+
+- **`scope` is not supported here** (this server keeps one flat store): it is not advertised, and a call that sends it fails with a message saying so rather than being ignored.
+- **Failures** are MCP errors: `isError: true` with one text block, `<tool> failed: <message>` (an `Error` contributes its message only).
+- **Breaking in v2:** `topK` and `k` became `limit`; `ttl_days` became `ttlMs` (milliseconds, multiply days by 86400000); memory-lancedb's `text` / `memoryId` became `content` / `key`. The old names are never advertised; the input schemas are loose objects, so a call that sends one reaches the handler and fails with an error naming the replacement. See [CHANGELOG.md](CHANGELOG.md).
+
 ## The seam
 
 Everything is written against [`MemoryBackend`](src/backend.ts):

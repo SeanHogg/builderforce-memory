@@ -11,6 +11,7 @@ import { protectMcpToolResult } from "@seanhogg/builderforce-mcp/protocol";
 import { createMcpServer } from "@seanhogg/builderforce-mcp/server";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { MemoryBackend } from "../backend.js";
+import { toolInputSchema } from "../tool-core.js";
 import { buildMemoryTools, type MemoryToolsOptions } from "../tools.js";
 import { createMemoryMcpCatalog } from "./catalog.js";
 import { memoryMcpVersion } from "./version.js";
@@ -48,7 +49,8 @@ export function buildMcpServer(backend: MemoryBackend, opts: McpServerOptions = 
     for (const t of buildMemoryTools(backend, opts)) {
         register(t.name, {
             description: t.description,
-            inputSchema: t.inputSchema,
+            // Loose (not the raw shape, which registerTool would make a stripping object): see toolInputSchema.
+            inputSchema: toolInputSchema(t),
             annotations: { readOnlyHint: t.effect === "read" },
         }, async (args: Record<string, unknown>) => protectMcpToolResult(t.name, await t.handler(args)));
     }

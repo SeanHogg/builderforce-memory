@@ -14,6 +14,7 @@
 import { protectMcpToolResult } from "@seanhogg/builderforce-mcp/protocol";
 import type { MemoryBackend } from "../backend.js";
 import { dynamicImport } from "../dynamic-import.js";
+import { toolInputSchema } from "../tool-core.js";
 import { buildMemoryTools, type MemoryToolsOptions } from "../tools.js";
 import { memoryMcpVersion } from "./version.js";
 
@@ -66,7 +67,8 @@ export async function createMemoryMcpServer(
     const tools = buildMemoryTools(backend, opts).map((t) => {
         // Claude's allow-list addresses the existing SDK tool names.
         const handler = async (args: Record<string, unknown>) => protectMcpToolResult(t.name, await t.handler(args));
-        return sdk.tool(t.name, t.description, t.inputSchema, handler, { annotations: { readOnlyHint: t.effect === "read" } });
+        // A loose zod object, not the raw shape (which the SDK would make a stripping object): see toolInputSchema.
+        return sdk.tool(t.name, t.description, toolInputSchema(t), handler, { annotations: { readOnlyHint: t.effect === "read" } });
     });
 
     return sdk.createSdkMcpServer({

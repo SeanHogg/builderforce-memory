@@ -781,6 +781,27 @@
     "CHARS_PER_TOKEN",
     "estimateTokens"
   ],
+  "./tool-contract": [
+    "MEMORY_CONTRACT_VERSION",
+    "MEMORY_PARAMS",
+    "MEMORY_SCOPES",
+    "MEMORY_TOOL_NAMES",
+    "MEMORY_TOOL_PARAMS",
+    "MEMORY_TTL_MAX_DAYS",
+    "MEMORY_TTL_MS_PER_DAY",
+    "RENAMED_MEMORY_PARAMS",
+    "formatMemoryHit",
+    "memoryArgsError",
+    "memoryFailureText",
+    "memoryForgotText",
+    "memoryJsonSchema",
+    "memoryParamDescription",
+    "memoryRememberedText",
+    "renamedMemoryParamError",
+    "renamedMemoryParamMessage",
+    "unsupportedMemoryParamError",
+    "unsupportedMemoryParamMessage"
+  ],
   "./vectorstore": [
     "ACL_FIELD",
     "ACL_PUBLIC",

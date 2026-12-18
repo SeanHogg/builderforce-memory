@@ -1,5 +1,28 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.106 — BREAKING
+
+### Added — `@seanhogg/builderforce-memory/tool-contract`: the one memory tool contract (MEM-G117)
+
+- A zero-dependency subpath (it never loads the engine) holding the canonical definition of `memory_recall`, `memory_remember` and `memory_forget`: the parameter table (`query`, `limit`, `key`, `content`, `tags`, `importance`, `ttlMs`, `scope`), `memoryJsonSchema()`, the renamed-parameter table (`RENAMED_MEMORY_PARAMS`), `memoryArgsError()`, `memoryFailureText()`, `memoryRememberedText()`, `memoryForgotText()` and `formatMemoryHit()`.
+- `@seanhogg/builderforce-memory-mcp` 2026.10.106, the Builderforce agent-tools registry, the VS Code extension's `remember_fact` / `recall_facts` and the `memory-lancedb` plugin all build their schemas and rejections from it. Each surface's exact before → after values are in its own changelog.
+- The public surface snapshot gains the `./tool-contract` subpath. No storage format change.
+
+### What the contract rejects (every implementation, same text)
+
+A call that sends an old name FAILS (`isError: true`) with `<tool> failed: <old> was renamed to <new> in memory tool contract v2.` — it is never ignored and never advertised in a schema.
+
+| Tool | Old name | Send instead | Value change |
+| --- | --- | --- | --- |
+| `memory_recall` | `topK` | `limit` | none (a count) |
+| `memory_recall` | `k` | `limit` | none (a count) |
+| `memory_remember` | `ttl_days` | `ttlMs` | milliseconds: `ttlMs = ttl_days × 86400000` (e.g. `ttl_days: 7` → `ttlMs: 604800000`) |
+| `memory_remember` | `text` (memory-lancedb `memory_store`) | `content` | none |
+| `memory_forget` | `memoryId` (memory-lancedb) | `key` | none (the memory's id) |
+
+- `ttlMs` is capped at 365 days (`MEMORY_TTL_MAX_DAYS`): the schema's `maximum` is `31536000000`. A larger value fails schema validation where the host validates (the MCP server); the Builderforce cloud store additionally clamps every TTL to 1–365 days.
+- `memoryFailureText(tool, err)` uses an `Error`'s message only: `memory_recall failed: down`, never `memory_recall failed: Error: down`.
+
 ## 2026.10.105
 
 2026.10.103 and 2026.10.104 were tagged but never published: the new regression test used a spy global that this package's ESM Jest does not define (`vi`, then `jest`), so both release runs failed before publishing. 2026.10.105 carries the same changes with the test importing `jest` from `@jest/globals`.

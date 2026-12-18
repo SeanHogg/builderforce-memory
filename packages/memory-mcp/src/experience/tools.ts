@@ -10,7 +10,7 @@
 
 import { z } from "zod";
 import type { ReviewEdits, RunStatus, SkillRoutine, StepOutcome } from "@seanhogg/builderforce-memory-engine";
-import { fail, okJson, type MemoryTool, type ToolResult } from "../tool-core.js";
+import { fail, failTool, okJson, type MemoryTool, type ToolResult } from "../tool-core.js";
 import type { ExperienceHost } from "./host.js";
 import {
     compileSkill,
@@ -74,7 +74,7 @@ function tool(
             try {
                 return await run(args);
             } catch (err) {
-                return fail(`${name} failed: ${String(err)}`);
+                return failTool(name, err);
             }
         },
     };

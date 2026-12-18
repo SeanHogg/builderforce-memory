@@ -312,10 +312,11 @@ the SessionStart digest, contextual recall on each prompt, and an autonomous Sto
 capture that won't let a durable correction go unrecorded.
 
 ## Tools
-- \`memory_recall(query, [k])\` — top-K relevant memories. First move on a task.
+- \`memory_recall(query, [limit])\` — the \`limit\` most relevant memories. First move on a task.
 - \`memory_get(key)\` — exact lookup by key.
-- \`memory_recall_by_tag(tag)\` — everything under a tag.
-- \`memory_remember(key, content, [tags], [importance])\` — store ONE durable fact.
+- \`memory_recall_by_tag(tag, [limit])\` — everything under a tag.
+- \`memory_remember(key, content, [tags], [importance], [ttlMs])\` — store ONE durable fact.
+  \`ttlMs\` is MILLISECONDS (one day = 86400000).
 - \`memory_forget(key)\` — drop a superseded fact.
 - \`memory_compact(keys)\` — stub facts the local Evermind has absorbed (proven by a
   recall probe; the original is archived, so recall still returns it).
@@ -324,6 +325,9 @@ capture that won't let a durable correction go unrecorded.
 
 A memory labelled "${CONTENT_LOST_LABEL}" is a one-line pointer whose full
 text is gone: treat it as a lead, verify it before acting on it.
+
+The parameters are camelCase and the same on every memory server. \`topK\`, \`k\` and \`ttl_days\` no longer
+exist: a call that sends one fails with a message naming \`limit\` / \`ttlMs\`.
 
 ## Discipline
 Reuse a stable key to REPLACE a fact (write-through), don't append duplicates.

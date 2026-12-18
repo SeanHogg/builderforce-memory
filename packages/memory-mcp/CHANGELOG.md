@@ -1,0 +1,43 @@
+# Changelog — @seanhogg/builderforce-memory-mcp
+
+## 2026.10.106 — BREAKING
+
+### BREAKING — one memory tool contract everywhere (MEM-G117)
+
+`memory_recall`, `memory_remember` and `memory_forget` now take the same camelCase parameters on every memory implementation (this server, the Builderforce agent-tools registry, the VS Code extension, the `memory-lancedb` plugin). There are no transition aliases: a call that sends an old name FAILS with an error naming the replacement. Change these values in your prompts, skills, CLAUDE.md lines, hooks, saved tool calls and allow-lists:
+
+| Tool | Before (2026.10.105) | After (2026.10.106) | What to change |
+| --- | --- | --- | --- |
+| `memory_recall` | `{"query": "q", "topK": 3}` | `{"query": "q", "limit": 3}` | rename `topK` → `limit`; same count, still capped by `maxResults` |
+| `memory_recall` | `{"query": "q", "k": 3}` (old SKILL.md) | `{"query": "q", "limit": 3}` | rename `k` → `limit` |
+| `memory_remember` | `ttlMs` any positive integer | `ttlMs` 1 … `31536000000` (365 days) | a larger `ttlMs` now fails validation; send at most `31536000000` |
+| `memory_remember` | `ttl_days: 7` (agent-tools callers) | `ttlMs: 604800000` | `ttlMs = ttl_days × 86400000` |
+| `memory_remember` | `text` (memory-lancedb callers) | `content` | rename |
+| `memory_remember` | `scope` silently dropped | `scope` rejected | omit `scope`: this server keeps one flat store |
+
+What a caller now gets back for an old name (every transport: stdio, HTTP, in-process Agent SDK, the shared catalog):
+
+- Before: `topK` / `k` / `scope` were stripped by the schema and the call succeeded with the defaults.
+- After: `isError: true`, one text block, e.g. `memory_recall failed: topK was renamed to limit in memory tool contract v2.`, `memory_remember failed: ttl_days was renamed to ttlMs in memory tool contract v2 (it is now in milliseconds: multiply days by 86400000).`, `memory_remember failed: scope is not supported here: this memory server keeps one flat store; omit scope.`
+
+Failure text (exact before → after):
+
+| Case | Before | After |
+| --- | --- | --- |
+| a backend throws in `memory_recall` | `recall failed: Error: <message>` | `memory_recall failed: <message>` |
+| … in `memory_remember` / `memory_forget` / `memory_get` / `memory_recall_by_tag` | `remember failed: Error: <message>` (etc.) | `memory_remember failed: <message>` (etc.) |
+| a missing argument | `query is required.` | `memory_recall failed: query is required.` (likewise `key`, `content`, `tag`) |
+| a throw in `memory_compact` / `memory_restore` / `token_usage` / `model_efficiency` / `experience_*` | `compact failed: Error: <message>` | `compact failed: <message>` (the `Error: ` prefix is gone) |
+
+Every failure is `isError: true`. Success text on this server is the same as in 2026.10.105: `Remembered "<key>".`, `Forgot "<key>".`, and `• <key> score=0.850 tags=[…]` + indented content per recalled memory (now rendered by the shared `formatMemoryHit`).
+
+Schemas:
+
+- The advertised `inputSchema` lists only the parameters this server honours (`memory_remember`: `key`, `content`, `tags`, `importance`, `ttlMs`). Old names are never advertised.
+- Every tool's input schema is a loose object (no `additionalProperties: false`), so a key the tool does not advertise reaches the handler and is answered with the contract text instead of being stripped.
+
+### Added
+
+- The canonical contract (parameter table, `memoryJsonSchema()`, `RENAMED_MEMORY_PARAMS`, `memoryArgsError()`, `memoryFailureText()`, `formatMemoryHit()`) lives in `@seanhogg/builderforce-memory/tool-contract` and is re-exported from this package's root.
+- `@seanhogg/builderforce-memory` is now a regular dependency of this package (`workspace:^`, published as `^2026.10.106`; it was an optional peer): the contract is imported from it at runtime. Release `@seanhogg/builderforce-memory` first (the release workflow does).
+- The claude plugin's SKILL.md documents `limit` and `ttlMs`.

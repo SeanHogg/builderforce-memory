@@ -12,7 +12,7 @@ import { z } from "zod";
 import type { MemoryBackend, RecallHit, RememberInput } from "./backend.js";
 import { DEFAULT_STUB_CHARS, planLosslessCompaction, type CompactionSkip } from "./compaction.js";
 import { parseRestoreSource, planRestore, restoredArchive, type RestoreTarget } from "./restore.js";
-import { fail, ok, type MemoryTool } from "./tool-core.js";
+import { fail, failTool, ok, type MemoryTool } from "./tool-core.js";
 import type { MemoryToolsOptions } from "./tools.js";
 
 const SKIP_REASONS: Record<CompactionSkip["reason"], string> = {
@@ -135,7 +135,7 @@ export function appendCompactionTools(
 
                 return ok(renderCompaction(plan.writes.length, plan.bytesSaved, plan.skipped));
             } catch (err) {
-                return fail(`compact failed: ${String(err)}`);
+                return failTool("compact", err);
             }
         },
     });
@@ -200,7 +200,7 @@ export function appendCompactionTools(
                 if (plan.unmatched > 0) lines.push(`${plan.unmatched} record(s) matched no lost memory.`);
                 return ok(lines.join("\n"));
             } catch (err) {
-                return fail(`restore failed: ${String(err)}`);
+                return failTool("restore", err);
             }
         },
     });

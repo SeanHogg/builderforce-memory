@@ -29,6 +29,9 @@ export type { SharedJsonFileOptions } from "./persistence/shared-json-file.js";
 export { buildMemoryTools } from "./tools.js";
 export type { MemoryToolsOptions } from "./tools.js";
 export type { MemoryTool, ToolResult } from "./tool-core.js";
+// The canonical memory tool contract (MEM-G117, v2). It lives in `@seanhogg/builderforce-memory/tool-contract`
+// (zero-dependency, so a Worker or plugin imports it from there); re-exported for callers of this package.
+export * from "@seanhogg/builderforce-memory/tool-contract";
 
 // ── Experience (demonstrations → Train Once skills → runs → the private model) ─
 // The domain is the engine's; this is its durable host and its tools.
