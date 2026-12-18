@@ -236,7 +236,12 @@ export type KnowledgeIndex_ids = Expect<Equal<KnowledgeIndex['ids'], ((prefix?: 
 // contract (MINOR release); the shipped index always has it, so the factories' type pins it as required.
 export type KnowledgeIndex_entry = Expect<Equal<KnowledgeIndex['entry'], ((id: string) => KnowledgeIndexEntry | undefined) | undefined>>;
 export type KnowledgeIndexEntry_shape = Expect<Equal<KnowledgeIndexEntry, { hash: string; keys: readonly string[] }>>;
-export type DeterministicKnowledgeIndex_entry = Expect<Equal<DeterministicKnowledgeIndexType['entry'], (id: string) => KnowledgeIndexEntry | undefined>>;
+// The factories' type intersects the optional contract member with a required one, so pin required-ness and the call shape
+// separately (an intersection of the two function types is not structurally `Equal` to the bare signature).
+export type DeterministicKnowledgeIndex_entry = Expect<Equal<
+    [IsOptional<DeterministicKnowledgeIndexType, 'entry'>, Parameters<NonNullable<DeterministicKnowledgeIndexType['entry']>>, ReturnType<NonNullable<DeterministicKnowledgeIndexType['entry']>>],
+    [false, [id: string], KnowledgeIndexEntry | undefined]
+>>;
 export type canonicalIndexKeys_signature = Expect<Equal<typeof canonicalIndexKeys, (keys: readonly string[] | undefined) => string[]>>;
 export type KnowledgeStore_optional_methods = Expect<Equal<
     [IsOptional<KnowledgeStore, 'getExtracted'>, IsOptional<KnowledgeStore, 'putExtracted'>, IsOptional<KnowledgeStore, 'preloadExtracted'>, IsOptional<KnowledgeStore, 'batched'>,
