@@ -109,9 +109,15 @@ export function basenameOf(path: string): string {
 /** Bound once: a bare `Math.round` is a global lookup per call, ~1 µs inside a vm context (jest) on hot paths. */
 const mathRound = Math.round;
 
-/** Rounds to 6 decimals so floating noise never reaches the JSON. */
+/** Rounds `n` to `places` decimals (half up, as `Math.round`), so floating noise never reaches the JSON. */
+export function roundTo(n: number, places: number): number {
+    const factor = 10 ** places;
+    return mathRound(n * factor) / factor;
+}
+
+/** Rounds to 6 decimals ({@link roundTo}`(n, 6)`): the precision every knowledge weight is stored at. */
 export function round6(n: number): number {
-    return mathRound(n * 1e6) / 1e6;
+    return roundTo(n, 6);
 }
 
 /** JSON with object keys sorted and `undefined` members dropped — the canonical form for digests. */

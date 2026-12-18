@@ -19,9 +19,20 @@
  *
  * Cost and latency are graded alongside quality, because a launch decision needs
  * all three and a quality-only harness quietly ships an unaffordable system.
+ *
+ * The recall benchmark ({@link runRecallBenchmark}) grades RETRIEVAL on its own: a
+ * versioned, labeled fixture with graded relevance and per-case allowed scopes,
+ * reporting top-k recall / precision / MRR / nDCG, no-answer accuracy, p95 latency
+ * and context tokens per system. Any hit outside the caller's scopes fails it, and
+ * {@link compareRecallBaseline} gates it against a committed baseline.
  */
 
 export * from './types.js';
 export * from './graders.js';
 export * from './EvalHarness.js';
 export * from './baseline.js';
+export * from './recallTypes.js';
+export * from './recallMetrics.js';
+export * from './recallFixture.js';
+export * from './RecallBenchmark.js';
+export * from './recallBaseline.js';

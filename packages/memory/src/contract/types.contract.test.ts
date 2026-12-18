@@ -62,6 +62,9 @@ import type {
 import type {
     EntryKind, LongTermArea, LongTermFact, ManifestMigration, PromotionInput, UpgradePlan, UpgradeResult, UpgradeStep, WorkspaceFs, WorkspaceManifest,
 } from '../workspace/index.js';
+import type {
+    RecallBaseline, RecallBaselineSystem, RecallBenchmarkCase, RecallBenchmarkReport, RecallHit, RecallSystemMetrics, RecallSystemSpec,
+} from '../eval/index.js';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Expect<T extends true> = T;
@@ -605,6 +608,23 @@ export type PromotionInput_facts_is_optional = Expect<Equal<IsOptional<Promotion
 export type PromotionInput_facts_shape = Expect<Equal<
     NonNullable<PromotionInput['facts']>, readonly { area?: string; text: string }[]
 >>;
+
+// The recall benchmark (MEM-01): the Builderforce API runs its production recall through these shapes.
+export type RecallSystemSpec_keys = Expect<Equal<keyof RecallSystemSpec, 'name' | 'versions' | 'run'>>;
+export type RecallSystemSpec_run_signature = Expect<Equal<
+    RecallSystemSpec['run'], (c: RecallBenchmarkCase) => Promise<readonly RecallHit[]> | readonly RecallHit[]
+>>;
+export type RecallSystemSpec_versions_shape = Expect<Equal<RecallSystemSpec['versions'], Record<string, string>>>;
+export type RecallBenchmarkReport_keys = Expect<Equal<keyof RecallBenchmarkReport, 'fixture' | 'k' | 'systems' | 'passed' | 'failures'>>;
+export type RecallBenchmarkReport_fixture_shape = Expect<Equal<RecallBenchmarkReport['fixture'], { name: string; version: string; digest: string }>>;
+export type RecallBenchmarkReport_systems_shape = Expect<Equal<RecallBenchmarkReport['systems'], Record<string, RecallSystemMetrics>>>;
+export type RecallBaseline_keys = Expect<Equal<keyof RecallBaseline, 'fixture' | 'k' | 'systems'>>;
+export type RecallBaseline_fixture_shape = Expect<Equal<RecallBaseline['fixture'], { name: string; version: string; digest: string }>>;
+export type RecallBaseline_systems_shape = Expect<Equal<RecallBaseline['systems'], Record<string, RecallBaselineSystem>>>;
+export type RecallBaselineSystem_keys = Expect<Equal<
+    keyof RecallBaselineSystem, 'versions' | 'recallAtK' | 'precisionAtK' | 'mrr' | 'ndcgAtK' | 'noAnswerAccuracy' | 'meanContextTokens'
+>>;
+export type RecallBaselineSystem_noAnswerAccuracy_nullable = Expect<Equal<RecallBaselineSystem['noAnswerAccuracy'], number | null>>;
 
 describe('type contract', () => {
     it('is enforced by `npm run check:contract-types` (tsc over tsconfig.contract.json), not at run time', () => {

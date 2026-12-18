@@ -1,5 +1,16 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.108
+
+### Added — `./eval`: the knowledge recall relevance benchmark (MEM-01)
+
+- A versioned, labeled recall fixture (corpus + cases with graded relevance 1..3, the scopes each caller may read, and no-answer cases) runs through one or more retrieval systems. Per system the report gives recall@k, precision@k, MRR, graded nDCG@k, no-answer accuracy, p50/p95 latency and mean context tokens. Each system's `versions` record makes the numbers attributable.
+- A hit the caller may not read FAILS the report: a doc outside the case's allowed scopes, or an id not in the corpus at all, anywhere in the returned list (not only the top k). A system that throws fails it too.
+- A committed baseline (`toRecallBaseline`: rounded aggregates, no latency) gates later runs with `compareRecallBaseline`. It refuses a different eval (fixture digest, version or k), carries a failing report's failures into its regressions, fails on a quality drop beyond `maxDrop` (default 0.02) or context growth beyond `maxContextGrowth` (default 10%), and lists improvements and changed system versions (`notes`).
+- New runtime names in `./eval`: `runRecallBenchmark`, `compareRecallBaseline`, `toRecallBaseline`, `validateRecallFixture`, `recallFixtureDigest`, `recallAtK`, `precisionAtK`, `reciprocalRank`, `gradedNdcgAtK`, `scopeLeaks`, `isScopeAllowed`, `DEFAULT_RECALL_K`, `DEFAULT_RECALL_MAX_DROP`, `DEFAULT_RECALL_MAX_CONTEXT_GROWTH`.
+- New types in `./eval`: `RecallScopeRef`, `RecallCorpusDoc`, `RecallBenchmarkCase`, `RecallBenchmarkFixture`, `RecallHit`, `RecallSystemSpec`, `RecallCaseResult`, `RecallSystemMetrics`, `RecallBenchmarkReport`, `RecallBenchmarkOptions`, `RecallBaseline`, `RecallBaselineSystem`, `RecallBaselineTolerance`, `RecallBaselineVerdict`.
+- Additive only: no name is removed and there is no storage format change. `RecallSystemSpec`, `RecallBenchmarkReport` and `RecallBaseline` are pinned in `src/contract/types.contract.test.ts`.
+
 ## 2026.10.107
 
 ### Changed — knowledge store re-put compares entries by identity first (upstreamed from a Builderforce.ai patch)
