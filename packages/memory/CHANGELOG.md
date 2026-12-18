@@ -1,5 +1,21 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.109
+
+### Added — `./retrieval`: the one recall stopword list and prose tokenizer (MEM-G001)
+
+- New runtime names in `./retrieval`:
+  - `RECALL_STOPWORDS`: the function words recall never keys on.
+  - `contentTokens(text)`: the content terms of prose, in order and with repeats, so it can be BM25's `tokenize`. The text is NFKC-normalised and lowercased, then split into runs of Unicode letters, combining marks and digits. Chinese and Japanese segments (Script_Extensions Han/Hiragana/Katakana, so ー and 々 stay inside a run) become overlapping character bigrams; a lone character is its own term. Every other word, Hangul included, is kept whole and plural-folded. It is dropped when it or its folded form is a stopword, or when it is a single character that is not a digit.
+  - `foldPlural(word)`: drops one trailing "s" from words longer than three letters, except words ending in "-ss", "-us" or "-is" ("access", "status", "analysis"). A singular ending in "s" still folds ("news" → "new"), a known collision.
+- The Builderforce API's memory recall, its eval scorer and the cloud repo map use these instead of their own copies.
+- The list is the former Evermind `RECALL_STOPWORDS` plus `per`, `was`, `were`, `been`, `being`, `has`, `have`, `had`, `did`, `about`, `into`, `our`, `their`, `its`, `there`, `than`, `then`, `who`, `where`, `should`, `would`, `could`, `but`, `these`, `those`, `not` and `no`.
+
+### Changed — Evermind `recallTokens` reads the shared list
+
+- `rankEvermindRecall` and `countReconciledMemories` now also drop the added function words above. Every word that was already a stopword is still dropped, and `recallTokens` keeps its own tokenization (ASCII, underscores kept, no plural folding). Pinned by `tests/retrieval-recallTerms.test.ts`.
+- Additive only: no name is removed and there is no storage format change. The three new names are pinned in `src/contract/types.contract.test.ts` and `exports.snapshot.json`.
+
 ## 2026.10.108
 
 ### Added — `./eval`: the knowledge recall relevance benchmark (MEM-01)

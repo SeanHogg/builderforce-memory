@@ -65,6 +65,7 @@ import type {
 import type {
     RecallBaseline, RecallBaselineSystem, RecallBenchmarkCase, RecallBenchmarkReport, RecallHit, RecallSystemMetrics, RecallSystemSpec,
 } from '../eval/index.js';
+import type { RECALL_STOPWORDS, contentTokens, foldPlural } from '../retrieval/index.js';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Expect<T extends true> = T;
@@ -625,6 +626,11 @@ export type RecallBaselineSystem_keys = Expect<Equal<
     keyof RecallBaselineSystem, 'versions' | 'recallAtK' | 'precisionAtK' | 'mrr' | 'ndcgAtK' | 'noAnswerAccuracy' | 'meanContextTokens'
 >>;
 export type RecallBaselineSystem_noAnswerAccuracy_nullable = Expect<Equal<RecallBaselineSystem['noAnswerAccuracy'], number | null>>;
+
+// The recall content terms (MEM-G001): the Builderforce API's memory recall, its eval scorer and the cloud repo map key on these.
+export type RECALL_STOPWORDS_type = Expect<Equal<typeof RECALL_STOPWORDS, ReadonlySet<string>>>;
+export type contentTokens_signature = Expect<Equal<typeof contentTokens, (text: string) => string[]>>;
+export type foldPlural_signature = Expect<Equal<typeof foldPlural, (word: string) => string>>;
 
 describe('type contract', () => {
     it('is enforced by `npm run check:contract-types` (tsc over tsconfig.contract.json), not at run time', () => {

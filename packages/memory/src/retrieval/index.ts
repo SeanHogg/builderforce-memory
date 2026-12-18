@@ -10,6 +10,8 @@
 
 export { cosineSimilarity, jaccardSimilarity, tokenize } from '../similarity/index.js';
 
+export { RECALL_STOPWORDS, contentTokens, foldPlural } from './recallTerms.js';
+
 export { chunkText } from './chunk.js';
 export type { Chunk, ChunkOptions } from './chunk.js';
 

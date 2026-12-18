@@ -4,20 +4,15 @@
  * The gateway ranks a project's retained contributions against a query ("which learned
  * memory would answer this?"), and the chat client decides which recalled memories an
  * answer RECONCILES (restates enough of to supersede). Both must key on the SAME
- * meaningful terms, so the tokenizer, stopword set and both rules live here, once.
+ * meaningful terms, so the tokenizer and both rules live here, once; the stopword set is
+ * the shared `RECALL_STOPWORDS` (`retrieval/recallTerms.ts`).
  *
  * Pure and dependency-free: safe in a Worker, in Node, and in a browser bundle.
  */
 
-/** Tiny code+English stopword set — dropped so recall keys on meaningful terms. */
-const RECALL_STOPWORDS: ReadonlySet<string> = new Set([
-    'the', 'a', 'an', 'and', 'or', 'to', 'of', 'in', 'on', 'for', 'with', 'is', 'are',
-    'be', 'as', 'at', 'by', 'it', 'this', 'that', 'from', 'you', 'your', 'i', 'we',
-    'they', 'he', 'she', 'can', 'will', 'how', 'do', 'does', 'what', 'why', 'when',
-    'which', 'use', 'using', 'used', 'please', 'need', 'want', 'me', 'my', 'so', 'if',
-]);
+import { RECALL_STOPWORDS } from '../retrieval/recallTerms.js';
 
-/** Lowercase, split on non-word runs, drop stopwords and 1-char tokens. */
+/** Lowercase, split on non-word runs, drop the shared {@link RECALL_STOPWORDS} and 1-char tokens. */
 export function recallTokens(text: string): string[] {
     return (text.toLowerCase().match(/[a-z0-9_]+/g) ?? []).filter((w) => w.length >= 2 && !RECALL_STOPWORDS.has(w));
 }
