@@ -1,5 +1,15 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.110
+
+### Added — `KnowledgeIndex.entry` and `canonicalIndexKeys` (MEM-09)
+
+- `KnowledgeIndex.entry(id)` returns `{ hash, keys }` for a card the index holds: its stored text hash and its canonical keys. It never returns the card's text, and returns `undefined` for an id the index does not hold. It is a pure read (no state change, the digest is unchanged), returns a copy of the keys, and works the same on an index loaded with `loadKnowledgeIndex`. A host uses it to tell whether a card it is about to write would change the index, including after a load from disk (Builderforce's host index checks it before deciding whether to snapshot for its all-or-nothing commit).
+- Optional on the `KnowledgeIndex` contract, like `ids`, so a host's own index is still a `KnowledgeIndex`. Required on `DeterministicKnowledgeIndexType`, the type `createKnowledgeIndex` and `loadKnowledgeIndex` return.
+- New type `KnowledgeIndexEntry` (`{ hash: string; keys: readonly string[] }`).
+- New runtime name `canonicalIndexKeys(keys)` in `./knowledge` and `./retrieval`: the canonical form the index stores a card's keys in (trimmed, lowercased, empty ones dropped, unique, sorted). It is what `entry` returns, so a host can compare its own card's keys against it.
+- Additive only: no name is removed and there is no storage format change. Pinned in `src/contract/types.contract.test.ts` (`KnowledgeIndex_entry`, `KnowledgeIndexEntry_shape`, `DeterministicKnowledgeIndex_entry`, `canonicalIndexKeys_signature`) and `exports.snapshot.json`. Tests: `tests/knowledge-index.entry.test.ts`.
+
 ## 2026.10.109
 
 ### Added — `./retrieval`: the one recall stopword list and prose tokenizer (MEM-G001)

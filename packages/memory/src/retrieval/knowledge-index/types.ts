@@ -67,6 +67,12 @@ export interface SimilarPair {
     similarity: number;
 }
 
+/** A card as the index holds it, without its text (`KnowledgeIndex.entry`). */
+export interface KnowledgeIndexEntry {
+    hash: string;
+    keys: readonly string[];
+}
+
 export interface KnowledgeIndex {
     /** Inserts or replaces; skips docs whose hash is unchanged. */
     upsert(docs: IndexDoc[]): Promise<void>;
@@ -87,6 +93,12 @@ export interface KnowledgeIndex {
     has(id: string): boolean;
     /** The indexed doc ids (sorted), those starting with `prefix` when given. Ids only, never a doc's text. Optional: an index without it is still a KnowledgeIndex (a caller falls back to the ids it knows and reports). */
     ids?(prefix?: string): string[];
+    /**
+     * What the index holds of a card, never its text: its stored text hash and its canonical keys (`canonicalIndexKeys`:
+     * folded, unique, sorted). Undefined for an id it does not hold. A pure read. A host compares a card it is about to write
+     * against it (an unchanged hash and keys change nothing), including after a load from disk. Optional, like `ids`.
+     */
+    entry?(id: string): KnowledgeIndexEntry | undefined;
     size(): number;
     serialize(): Uint8Array;
 }

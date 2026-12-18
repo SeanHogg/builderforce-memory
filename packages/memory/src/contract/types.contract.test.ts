@@ -12,7 +12,8 @@
  */
 
 import type { ParsedSection, SourceDocument } from '../ingest/types.js';
-import type { KnowledgeIndex } from '../retrieval/knowledge-index/types.js';
+import type { KnowledgeIndex, KnowledgeIndexEntry } from '../retrieval/knowledge-index/types.js';
+import type { canonicalIndexKeys, DeterministicKnowledgeIndexType } from '../retrieval/knowledge-index/index.js';
 import type { changedPaths, contentHash, CONTENT_HASH_RULE, merkleTree, MerkleEntry, MerkleOptions, MerkleTree, PlanDetail, ReviewPlan } from '../knowledge/index.js';
 import type { BASELINE_CONTENT_HASH_RULE, canonicalListing, contentHashRuleOf, ListingSkipReason } from '../knowledge/index.js';
 import type {
@@ -231,6 +232,12 @@ export type KnowledgeStore_retire_signatures = Expect<Equal<
 >>;
 // The index lists its ids (by prefix, ids only) so a host retires every card under a deleted path. OPTIONAL: a host's own index may not list them (MINOR release).
 export type KnowledgeIndex_ids = Expect<Equal<KnowledgeIndex['ids'], ((prefix?: string) => string[]) | undefined>>;
+// MEM-09: a card's stored hash and canonical keys, never its text, so a host can tell an unchanged card after a load. OPTIONAL in the
+// contract (MINOR release); the shipped index always has it, so the factories' type pins it as required.
+export type KnowledgeIndex_entry = Expect<Equal<KnowledgeIndex['entry'], ((id: string) => KnowledgeIndexEntry | undefined) | undefined>>;
+export type KnowledgeIndexEntry_shape = Expect<Equal<KnowledgeIndexEntry, { hash: string; keys: readonly string[] }>>;
+export type DeterministicKnowledgeIndex_entry = Expect<Equal<DeterministicKnowledgeIndexType['entry'], (id: string) => KnowledgeIndexEntry | undefined>>;
+export type canonicalIndexKeys_signature = Expect<Equal<typeof canonicalIndexKeys, (keys: readonly string[] | undefined) => string[]>>;
 export type KnowledgeStore_optional_methods = Expect<Equal<
     [IsOptional<KnowledgeStore, 'getExtracted'>, IsOptional<KnowledgeStore, 'putExtracted'>, IsOptional<KnowledgeStore, 'preloadExtracted'>, IsOptional<KnowledgeStore, 'batched'>,
         IsOptional<KnowledgeStore, 'markRecheck'>, IsOptional<KnowledgeStore, 'recheckHashes'>, IsOptional<KnowledgeStore, 'clearRecheck'>, IsOptional<KnowledgeStore, 'hasRecheck'>],

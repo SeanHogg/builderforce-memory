@@ -11,7 +11,7 @@
  * Runs in a Worker, the browser and Node: no Node-only API anywhere.
  */
 
-import type { EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, IndexParams, IndexTier, KnowledgeIndex, SimilarPair } from './types.js';
+import type { EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, IndexParams, IndexTier, KnowledgeIndex, KnowledgeIndexEntry, SimilarPair } from './types.js';
 import { availableTiers, canonicalKeys, createState, denseReady, graphNode, indexKeys, type DocEntry, type IndexState } from './state.js';
 import { EmbeddingCache } from './embeddings.js';
 import { cascadeSearch, denseCandidates, type SearchContext } from './cascade.js';
@@ -108,6 +108,12 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
         return out.sort();
     }
 
+    entry(id: string): KnowledgeIndexEntry | undefined {
+        const doc = this._state.docs.get(id);
+        // A copy of the keys: the caller cannot reach the live entry.
+        return doc ? { hash: doc.hash, keys: [...doc.keys] } : undefined;
+    }
+
     size(): number {
         return this._state.docs.size;
     }
@@ -151,6 +157,8 @@ export interface KnowledgeIndexStorage {
 export type DeterministicKnowledgeIndexType = KnowledgeIndex & {
     /** The shipped index always lists its ids (the contract's `ids` is optional for hosts' own indexes). */
     ids(prefix?: string): string[];
+    /** The shipped index always answers `entry` (optional in the contract for the same reason as `ids`). */
+    entry(id: string): KnowledgeIndexEntry | undefined;
     denseCandidates(q: string, n: number): Promise<string[]>;
     storage(): KnowledgeIndexStorage;
 };
@@ -169,7 +177,9 @@ export function loadKnowledgeIndex(bytes: Uint8Array, embedder?: EmbedderPort): 
     return new DeterministicKnowledgeIndex(deserializeState(bytes), embedder);
 }
 
-export type { EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, IndexParams, IndexTier, KnowledgeIndex, SimilarPair } from './types.js';
+export type { EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, IndexParams, IndexTier, KnowledgeIndex, KnowledgeIndexEntry, SimilarPair } from './types.js';
+/** The keys an index stores for a card's `keys` (folded, empties dropped, unique, sorted): what `KnowledgeIndex.entry` returns, for a host to compare against. */
+export { canonicalKeys as canonicalIndexKeys } from './state.js';
 export { EXACT_PAIR_BUDGET } from './scan.js';
 export { DEFAULT_INDEX_PARAMS } from './state.js';
 export { codeTokenize } from './tokenize.js';
