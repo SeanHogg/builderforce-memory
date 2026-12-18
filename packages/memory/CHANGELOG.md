@@ -1,5 +1,45 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.111
+
+### Added — `KnowledgeIndex.journal` / `restore`: undo only the touched cards (MEM-09)
+
+- `journal(ids)` records what the index holds of each id now: the card itself (text, hash, keys, vector) or that there is none. It keeps one reference per id and never copies the index. `restore(journal)` puts every journaled id back as it was: a card it held is restored exactly, and a card it did not hold is removed. That undoes every `upsert` and `remove` of those ids made since, so the digest, the searches and the `serialize()` bytes match that moment again. That includes an `upsert` whose embedder threw part-way through. The compacted snapshot is not touched by `upsert` or `remove`, so it needs no undo.
+- Precondition: no `compact()` between `journal` and `restore`. A compaction rebuilds the coded snapshot and clears pending vectors, so the journaled cards could no longer be put back exactly. The journal records the compaction it was taken under (the snapshot, fingerprint, dims and scale), and `restore` across a later `compact()` throws and changes nothing.
+- A journal from another index throws in `restore`. `KnowledgeIndexJournal` is opaque apart from the `ids` it covers.
+- Why: Builderforce's host index rolled a failed all-or-nothing commit back by serializing the whole index (dense vectors included, ~77 MB at 50k × 384) on every commit that changed anything. It now journals only the ids the commit touches.
+- Optional on the `KnowledgeIndex` contract, like `ids` and `entry`. Required on `DeterministicKnowledgeIndexType`. New type `KnowledgeIndexJournal`.
+- Additive only: no runtime export is added by this item and there is no storage format change. Pinned in `src/contract/types.contract.test.ts` (`KnowledgeIndex_journal`, `KnowledgeIndex_restore`, `KnowledgeIndexJournal_shape`, `DeterministicKnowledgeIndex_journal`). Tests: `tests/knowledge-index.journal.test.ts`.
+
+### Added — `./retrieval`: the shared recall relevance floor (MEM-G001, for MEM-G125)
+
+- The floor that decides whether a recalled candidate is relevant at all, moved from the Builderforce API (`api/src/application/memory/recallRelevance.ts`) so every host applies the same one. Offline VS Code recall had no floor because it lived only in the API.
+- New runtime names in `./retrieval`:
+  - `RECALL_RELEVANCE_FLOORS` (`{ vector: 0.3, coverage: 0.5, maxRequiredTerms: 3 }`) and `RECALL_MAX_QUERY_TERMS` (12).
+  - `recallQueryTerms(query)`: the distinct `contentTokens` of a query, capped at 12.
+  - `termMatches(query, text)`: how many of those terms the text mentions. The text is NFKC-normalised and lowercased. A term of three or more characters counts as a substring (like an `ILIKE '%term%'` arm), a shorter one ("id", "3", a CJK bigram) only as a whole term of the text's own `contentTokens`.
+  - `requiredTermMatches(total, floors?)`: `min(ceil(coverage × total), maxRequiredTerms)`; unreachable (`Infinity`) for 0 terms.
+  - `clearsRelevanceFloor(candidate, floors?)`: `vectorScore >= vector` or `matched >= requiredTermMatches(total)`.
+  - `isListingQuery(query)`: whether the query has no content terms (blank, or only stopwords and one-character noise). Such a query is a listing, not a question.
+  - `relevancePredicate(query, accessors, floors?)`: the floor alone over the caller's own row type, read through `{ text: (row) => string; vector?: (row) => number | undefined }` (no vector score counts as 0). It does not apply the listing rule: for a listing query only a row at the vector floor passes.
+  - `filterRelevant(query, rows, accessors, floors?)`: the rows a recall keeps, in order. A listing query keeps every row (`isListingQuery`); any other query keeps the rows `relevancePredicate` passes.
+- New types: `RelevanceFloors`, `RelevanceAccessors<T>`.
+- Identical to the API, so the API can delegate with no behaviour change: `RECALL_RELEVANCE_FLOORS`, `termMatches`, `requiredTermMatches` and `clearsRelevanceFloor` are the API's functions of the same names. `recallQueryTerms` is the API's `queryTerms`. `relevancePredicate` is `judgeRecallRelevance(...).clears`, which judges a row on its own text (the API judges every row of one id on the first one's text; the two agree when the text is a function of the id). `isListingQuery` is the content-terms check in `memoryRecallRelevance`. `filterRelevant` has no single API counterpart: it is that check plus the floor. BM25 relevance scoring (`lexicalRelevance` and the judge's `lexical`) stays in the API: this module only decides which candidates clear the floor.
+- Additive only: no name is removed and there is no storage format change. Pinned in `src/contract/types.contract.test.ts` and `exports.snapshot.json`. Tests: `tests/retrieval-recallRelevance.test.ts`.
+
+### Changed — `RECALL_STOPWORDS` covers Spanish, French and German (MEM-G122)
+
+- The set was English-only, while the product ships five locales. It now also holds Spanish, French and German closed-class words (articles, prepositions, pronouns, conjunctions, auxiliaries, common adverbs), with accented words in the NFKC, lowercase form `contentTokens` compares against ("más", "über", "daß") and the unaccented spelling a user types where it is not an English word ("mas", "apres"). Chinese needs no list: it is tokenized as character bigrams. It stays one merged set, so a mixed-language question needs no locale.
+- The policy for a word that English also uses:
+  - It is LEFT OUT, and stays a content term, when it is an English content word, a locale code the product ships, a well-known technical acronym or command, or a time zone. So is a word whose "-s" plural is an English word, because a stopword drops its plural through `foldPlural`.
+    - Locale codes: `es`, `en`, `de`, `ja`.
+    - Technical terms and time zones: `ses`, `des`, `das`, `ist`, `est`, `cet`, `han`, `del`, `du`, `su`, `er`, `ou`, `os`, `ha`, `ai`, `mit`, `dir`.
+    - English words: `con`, `sin`, `son`, `hay`, `era`, `todo`, `sale`, `al`, `uno`, `mi`, `par`, `pour`, `car`, `ton`, `sans`, `plus`, `comment`, `meme`, `pain`, `chat`, `place`, `sa`, `mon`, `aux`, `au`, `pendant`, `ma`, `ta`, `die`, `dies`, `also`, `man`, `war`, `hat`, `bin`, `am`, `fast`, `fur`, `uber`, `im`, `ins`.
+  - It is KEPT, and dropped as a stopword despite a rare collision, when it is a core function word of its language: `la`, `le`, `un`, `um`, `et`, `il`, `ce`, `si`, `ni`, `se`, `den`, `para`, `tout`, `los`, `mes`, `esa`, `aus`, `als`.
+  - Both lists, with each collision, are in `src/retrieval/recallTerms.ts`.
+- English queries tokenize exactly as before. Spanish, French and German questions no longer key recall (and the relevance floor's term count) on their function words. Evermind `recallTokens` reads the same set, so it drops these words too.
+- Additive only: no name is added or removed and there is no storage format change. Tests: `tests/retrieval-recallTerms.locales.test.ts`.
+
 ## 2026.10.110
 
 ### Added — `KnowledgeIndex.entry` and `canonicalIndexKeys` (MEM-09)

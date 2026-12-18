@@ -12,7 +12,7 @@
  */
 
 import type { ParsedSection, SourceDocument } from '../ingest/types.js';
-import type { KnowledgeIndex, KnowledgeIndexEntry } from '../retrieval/knowledge-index/types.js';
+import type { KnowledgeIndex, KnowledgeIndexEntry, KnowledgeIndexJournal } from '../retrieval/knowledge-index/types.js';
 import type { canonicalIndexKeys, DeterministicKnowledgeIndexType } from '../retrieval/knowledge-index/index.js';
 import type { changedPaths, contentHash, CONTENT_HASH_RULE, merkleTree, MerkleEntry, MerkleOptions, MerkleTree, PlanDetail, ReviewPlan } from '../knowledge/index.js';
 import type { BASELINE_CONTENT_HASH_RULE, canonicalListing, contentHashRuleOf, ListingSkipReason } from '../knowledge/index.js';
@@ -67,6 +67,10 @@ import type {
     RecallBaseline, RecallBaselineSystem, RecallBenchmarkCase, RecallBenchmarkReport, RecallHit, RecallSystemMetrics, RecallSystemSpec,
 } from '../eval/index.js';
 import type { RECALL_STOPWORDS, contentTokens, foldPlural } from '../retrieval/index.js';
+import type {
+    RECALL_MAX_QUERY_TERMS, RECALL_RELEVANCE_FLOORS, RelevanceAccessors, RelevanceFloors, clearsRelevanceFloor, filterRelevant,
+    isListingQuery, recallQueryTerms, relevancePredicate, requiredTermMatches, termMatches,
+} from '../retrieval/index.js';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Expect<T extends true> = T;
@@ -241,6 +245,19 @@ export type KnowledgeIndexEntry_shape = Expect<Equal<KnowledgeIndexEntry, { hash
 export type DeterministicKnowledgeIndex_entry = Expect<Equal<
     [IsOptional<DeterministicKnowledgeIndexType, 'entry'>, Parameters<NonNullable<DeterministicKnowledgeIndexType['entry']>>, ReturnType<NonNullable<DeterministicKnowledgeIndexType['entry']>>],
     [false, [id: string], KnowledgeIndexEntry | undefined]
+>>;
+// MEM-09: an undo record of only the touched ids, so a host rolls back a failed commit without copying the index. OPTIONAL in the
+// contract (MINOR release); required on the shipped index's type.
+export type KnowledgeIndex_journal = Expect<Equal<KnowledgeIndex['journal'], ((ids: Iterable<string>) => KnowledgeIndexJournal) | undefined>>;
+export type KnowledgeIndex_restore = Expect<Equal<KnowledgeIndex['restore'], ((journal: KnowledgeIndexJournal) => void) | undefined>>;
+export type KnowledgeIndexJournal_shape = Expect<Equal<KnowledgeIndexJournal, { readonly ids: readonly string[] }>>;
+// Pinned like `entry` above: required-ness and the call shape separately.
+export type DeterministicKnowledgeIndex_journal = Expect<Equal<
+    [
+        IsOptional<DeterministicKnowledgeIndexType, 'journal'>, Parameters<NonNullable<DeterministicKnowledgeIndexType['journal']>>, ReturnType<NonNullable<DeterministicKnowledgeIndexType['journal']>>,
+        IsOptional<DeterministicKnowledgeIndexType, 'restore'>, Parameters<NonNullable<DeterministicKnowledgeIndexType['restore']>>, ReturnType<NonNullable<DeterministicKnowledgeIndexType['restore']>>,
+    ],
+    [false, [ids: Iterable<string>], KnowledgeIndexJournal, false, [journal: KnowledgeIndexJournal], void]
 >>;
 export type canonicalIndexKeys_signature = Expect<Equal<typeof canonicalIndexKeys, (keys: readonly string[] | undefined) => string[]>>;
 export type KnowledgeStore_optional_methods = Expect<Equal<
@@ -643,6 +660,35 @@ export type RecallBaselineSystem_noAnswerAccuracy_nullable = Expect<Equal<Recall
 export type RECALL_STOPWORDS_type = Expect<Equal<typeof RECALL_STOPWORDS, ReadonlySet<string>>>;
 export type contentTokens_signature = Expect<Equal<typeof contentTokens, (text: string) => string[]>>;
 export type foldPlural_signature = Expect<Equal<typeof foldPlural, (word: string) => string>>;
+
+// The recall relevance floor (MEM-G001 / MEM-G125): the Builderforce API and offline VS Code recall apply this one floor.
+export type RECALL_RELEVANCE_FLOORS_type = Expect<Equal<
+    typeof RECALL_RELEVANCE_FLOORS, { readonly vector: 0.3; readonly coverage: 0.5; readonly maxRequiredTerms: 3 }
+>>;
+export type RECALL_MAX_QUERY_TERMS_type = Expect<Equal<typeof RECALL_MAX_QUERY_TERMS, 12>>;
+export type RelevanceFloors_shape = Expect<Equal<
+    RelevanceFloors, { readonly vector: number; readonly coverage: number; readonly maxRequiredTerms: number }
+>>;
+export type RelevanceAccessors_keys = Expect<Equal<keyof RelevanceAccessors<string>, 'text' | 'vector'>>;
+export type RelevanceAccessors_text_required = Expect<Equal<IsOptional<RelevanceAccessors<string>, 'text'>, false>>;
+export type RelevanceAccessors_text_signature = Expect<Equal<RelevanceAccessors<string>['text'], (row: string) => string>>;
+export type RelevanceAccessors_vector_optional = Expect<Equal<IsOptional<RelevanceAccessors<string>, 'vector'>, true>>;
+export type RelevanceAccessors_vector_signature = Expect<Equal<
+    NonNullable<RelevanceAccessors<string>['vector']>, (row: string) => number | undefined
+>>;
+export type recallQueryTerms_signature = Expect<Equal<typeof recallQueryTerms, (query: string) => string[]>>;
+export type termMatches_signature = Expect<Equal<typeof termMatches, (query: string, text: string) => { matched: number; total: number }>>;
+export type requiredTermMatches_signature = Expect<Equal<typeof requiredTermMatches, (total: number, floors?: RelevanceFloors) => number>>;
+export type clearsRelevanceFloor_signature = Expect<Equal<
+    typeof clearsRelevanceFloor, (candidate: { vectorScore: number; matched: number; total: number }, floors?: RelevanceFloors) => boolean
+>>;
+export type isListingQuery_signature = Expect<Equal<typeof isListingQuery, (query: string) => boolean>>;
+export type relevancePredicate_signature = Expect<Equal<
+    typeof relevancePredicate, <T>(query: string, accessors: RelevanceAccessors<T>, floors?: RelevanceFloors) => (row: T) => boolean
+>>;
+export type filterRelevant_signature = Expect<Equal<
+    typeof filterRelevant, <T>(query: string, rows: readonly T[], accessors: RelevanceAccessors<T>, floors?: RelevanceFloors) => T[]
+>>;
 
 describe('type contract', () => {
     it('is enforced by `npm run check:contract-types` (tsc over tsconfig.contract.json), not at run time', () => {

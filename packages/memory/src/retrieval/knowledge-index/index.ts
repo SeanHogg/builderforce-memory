@@ -11,7 +11,7 @@
  * Runs in a Worker, the browser and Node: no Node-only API anywhere.
  */
 
-import type { EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, IndexParams, IndexTier, KnowledgeIndex, KnowledgeIndexEntry, SimilarPair } from './types.js';
+import type { EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, IndexParams, IndexTier, KnowledgeIndex, KnowledgeIndexEntry, KnowledgeIndexJournal, SimilarPair } from './types.js';
 import { availableTiers, canonicalKeys, createState, denseReady, graphNode, indexKeys, type DocEntry, type IndexState } from './state.js';
 import { EmbeddingCache } from './embeddings.js';
 import { cascadeSearch, denseCandidates, type SearchContext } from './cascade.js';
@@ -20,6 +20,25 @@ import { expandHits } from './expand.js';
 import { similarPairs } from './pairs.js';
 import { hashDocText, stateDigest } from './digest.js';
 import { deserializeState, serializeState } from './serialize.js';
+
+/** A journaled card: the entry object and its keys at journal time. */
+interface JournaledDoc { doc: DocEntry; keys: string[] }
+/**
+ * The compaction a journal was taken under. `compact()` replaces the snapshot object (and, under a new embedder, the
+ * fingerprint, dims and scale) and clears every pending card's vector, so a card journaled before it can no longer be
+ * put back exactly: a restore across a compaction is refused.
+ */
+interface CompactionEpoch { compacted: IndexState['compacted']; fingerprint: string; dims: number; scale: number }
+const epochOf = (s: IndexState): CompactionEpoch => ({ compacted: s.compacted, fingerprint: s.fingerprint, dims: s.dims, scale: s.scale });
+const sameEpoch = (a: CompactionEpoch, b: CompactionEpoch): boolean =>
+    a.compacted === b.compacted && a.fingerprint === b.fingerprint && a.dims === b.dims && a.scale === b.scale;
+/** What each journal records, kept off the opaque value a caller holds. */
+const JOURNALS = new WeakMap<KnowledgeIndexJournal, {
+    owner: DeterministicKnowledgeIndex;
+    epoch: CompactionEpoch;
+    prior: Map<string, JournaledDoc | undefined>;
+}>();
+const sameKeys = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((k, i) => k === b[i]);
 
 class DeterministicKnowledgeIndex implements KnowledgeIndex {
     private readonly _cache: EmbeddingCache | undefined;
@@ -108,6 +127,53 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
         return out.sort();
     }
 
+    journal(ids: Iterable<string>): KnowledgeIndexJournal {
+        const prior = new Map<string, JournaledDoc | undefined>();
+        for (const id of ids) {
+            if (prior.has(id)) continue;
+            const doc = this._state.docs.get(id);
+            // The entry itself (its text and vector are never mutated in place), plus its keys: a same-hash upsert replaces them in place.
+            prior.set(id, doc ? { doc, keys: [...doc.keys] } : undefined);
+        }
+        const journal: KnowledgeIndexJournal = Object.freeze({ ids: Object.freeze([...prior.keys()]) });
+        JOURNALS.set(journal, { owner: this, epoch: epochOf(this._state), prior });
+        return journal;
+    }
+
+    restore(journal: KnowledgeIndexJournal): void {
+        const record = JOURNALS.get(journal);
+        if (!record || record.owner !== this) throw new Error('knowledge-index: restore() was given a journal this index did not take');
+        const s = this._state;
+        // Checked before anything changes, so a refused restore leaves the index as it is.
+        if (!sameEpoch(record.epoch, epochOf(s))) {
+            throw new Error('knowledge-index: restore() refused — compact() ran after this journal was taken, so its cards can no longer be put back exactly');
+        }
+        for (const [id, was] of record.prior) {
+            const now = s.docs.get(id);
+            if (was && now === was.doc) {
+                // The same card: only its keys can have changed.
+                if (!sameKeys(now.keys, was.keys)) {
+                    indexKeys(s, now, false);
+                    now.keys = [...was.keys];
+                    indexKeys(s, now, true);
+                }
+                continue;
+            }
+            if (now) {
+                indexKeys(s, now, false);
+                s.lexical.delete(id);
+                s.docs.delete(id);
+            }
+            if (was) {
+                was.doc.keys = [...was.keys];
+                s.docs.set(id, was.doc);
+                indexKeys(s, was.doc, true);
+                s.lexical.set(id, was.doc.text);
+            }
+        }
+        this._digest = null;
+    }
+
     entry(id: string): KnowledgeIndexEntry | undefined {
         const doc = this._state.docs.get(id);
         // A copy of the keys: the caller cannot reach the live entry.
@@ -159,6 +225,9 @@ export type DeterministicKnowledgeIndexType = KnowledgeIndex & {
     ids(prefix?: string): string[];
     /** The shipped index always answers `entry` (optional in the contract for the same reason as `ids`). */
     entry(id: string): KnowledgeIndexEntry | undefined;
+    /** The shipped index always journals and restores (optional in the contract for the same reason as `ids`). */
+    journal(ids: Iterable<string>): KnowledgeIndexJournal;
+    restore(journal: KnowledgeIndexJournal): void;
     denseCandidates(q: string, n: number): Promise<string[]>;
     storage(): KnowledgeIndexStorage;
 };
@@ -177,7 +246,7 @@ export function loadKnowledgeIndex(bytes: Uint8Array, embedder?: EmbedderPort): 
     return new DeterministicKnowledgeIndex(deserializeState(bytes), embedder);
 }
 
-export type { EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, IndexParams, IndexTier, KnowledgeIndex, KnowledgeIndexEntry, SimilarPair } from './types.js';
+export type { EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, IndexParams, IndexTier, KnowledgeIndex, KnowledgeIndexEntry, KnowledgeIndexJournal, SimilarPair } from './types.js';
 /** The keys an index stores for a card's `keys` (folded, empties dropped, unique, sorted): what `KnowledgeIndex.entry` returns, for a host to compare against. */
 export { canonicalKeys as canonicalIndexKeys } from './state.js';
 export { EXACT_PAIR_BUDGET } from './scan.js';

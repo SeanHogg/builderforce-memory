@@ -11,6 +11,18 @@
 export { cosineSimilarity, jaccardSimilarity, tokenize } from '../similarity/index.js';
 
 export { RECALL_STOPWORDS, contentTokens, foldPlural } from './recallTerms.js';
+export {
+    RECALL_RELEVANCE_FLOORS,
+    RECALL_MAX_QUERY_TERMS,
+    recallQueryTerms,
+    termMatches,
+    requiredTermMatches,
+    clearsRelevanceFloor,
+    isListingQuery,
+    relevancePredicate,
+    filterRelevant,
+} from './recallRelevance.js';
+export type { RelevanceFloors, RelevanceAccessors } from './recallRelevance.js';
 
 export { chunkText } from './chunk.js';
 export type { Chunk, ChunkOptions } from './chunk.js';

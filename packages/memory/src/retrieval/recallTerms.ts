@@ -12,8 +12,8 @@
  * Pure and dependency-free: safe in a Worker, in Node, and in a browser bundle.
  */
 
-/** Function words recall never keys on: English plus the code-question filler ("use", "need"). */
-export const RECALL_STOPWORDS: ReadonlySet<string> = new Set([
+/** English function words plus the code-question filler ("use", "need"). */
+const ENGLISH_STOPWORDS = [
     'the', 'a', 'an', 'and', 'or', 'to', 'of', 'in', 'on', 'for', 'with', 'is', 'are',
     'be', 'as', 'at', 'by', 'it', 'this', 'that', 'from', 'you', 'your', 'i', 'we',
     'they', 'he', 'she', 'can', 'will', 'how', 'do', 'does', 'what', 'why', 'when',
@@ -21,7 +21,89 @@ export const RECALL_STOPWORDS: ReadonlySet<string> = new Set([
     'per', 'was', 'were', 'been', 'being', 'has', 'have', 'had', 'did', 'about', 'into',
     'our', 'their', 'its', 'there', 'than', 'then', 'who', 'where', 'should', 'would',
     'could', 'but', 'these', 'those', 'not', 'no',
-]);
+];
+
+/*
+ * The Spanish, French and German lists below (MEM-G122) hold closed-class words only: articles,
+ * prepositions, pronouns, conjunctions, auxiliaries and the common adverbs. Single letters ("y",
+ * "o", "à", "a") are left out because contentTokens drops every one-letter word anyway. Accented
+ * words are listed as contentTokens produces them (NFKC, lowercased: "más", "über", "daß"), and
+ * the unaccented spelling a user types is listed too where it is not an English word ("mas",
+ * "tambien", "apres").
+ *
+ * The SET IS MERGED with English. The policy for a word that is also used in English:
+ *   - LEFT OUT (it stays a content term) when it is an English content word, a locale code the product
+ *     ships, a well-known technical acronym or command, or a time zone. A stopword also drops its "-s"
+ *     plural through foldPlural, so a word is left out when its "-s" form is an English word too ("con"
+ *     would drop "cons", "todo" "todos").
+ *   - KEPT (dropped as a stopword) when it is one of its language's core function words and the English
+ *     use is rare; those are listed below with the collision accepted.
+ * Left out on purpose:
+ *   Locale codes: es, en, de, ja.
+ *   Spanish: con (cons), sin (sin, sine), son, hay, ha (HA), os (OS), era (eras), todo / todos (TODO), sale,
+ *            del (Python del, the Del key), su (Unix su), han (the Han script), al, uno, mi.
+ *   French:  est (EST time zone), cet (CET time zone), par, pour, car, ton (tons), son, sans (sans-serif),
+ *            plus, comment, meme, ai (AI), pain, chat, place, ses (AWS SES), des (DES), sa, mon, aux, du (Unix
+ *            du), ou (LDAP OU), au, pendant, ma, ta.
+ *   German:  die (dies), dies, also, man, war, hat (hats), bin (bins), am (9 am), dir (directory),
+ *            mit (MIT licence), fast, fur (für is listed), uber (über is listed), das (DAS), ist (IST time
+ *            zone), er (ER diagram), im, ins.
+ * Kept on purpose, with the collision accepted: la (LA), le, un (UN), um, et (ET), il, ce (CE marking),
+ * si (SI units), ni, se, den (a den), para, tout (to tout), los (LOS), mes (MES), esa (ESA), aus (AUS),
+ * als (ALS).
+ */
+
+/** Spanish function words (MEM-G122). */
+const SPANISH_STOPWORDS = [
+    'el', 'la', 'los', 'las', 'lo', 'un', 'una', 'unos', 'unas',
+    'por', 'para', 'sobre', 'entre', 'hasta', 'desde', 'hacia', 'contra', 'según', 'segun',
+    'pero', 'ni', 'que', 'qué', 'quien', 'quién', 'quienes', 'cual', 'cuál', 'cuales',
+    'cuando', 'cuándo', 'como', 'cómo', 'donde', 'dónde', 'porque',
+    'ser', 'está', 'esta', 'están', 'estan', 'estar', 'estoy', 'eran', 'fue', 'fueron',
+    'haber', 'había', 'habia', 'he',
+    'yo', 'tú', 'tu', 'él', 'ella', 'ellos', 'ellas', 'nosotros', 'nosotras', 'vosotros', 'usted', 'ustedes',
+    'te', 'se', 'nos', 'le', 'les', 'mis', 'tus', 'sus', 'nuestro', 'nuestra',
+    'este', 'estos', 'estas', 'ese', 'esa', 'esos', 'esas', 'eso', 'esto', 'aquel', 'aquella',
+    'muy', 'más', 'mas', 'también', 'tambien', 'sí', 'si', 'ya', 'aquí', 'aqui', 'allí', 'alli',
+];
+
+/** French function words (MEM-G122). */
+const FRENCH_STOPWORDS = [
+    'le', 'la', 'les', 'un', 'une',
+    'et', 'où', 'mais', 'donc', 'ni', 'que', 'qui', 'quoi', 'dont', 'si', 'quand', 'pourquoi',
+    'quel', 'quelle', 'quels', 'quelles', 'comme',
+    'ce', 'cette', 'ces', 'ceci', 'cela', 'ça', 'celui', 'celle', 'celles', 'ceux',
+    'il', 'ils', 'elle', 'elles', 'je', 'tu', 'nous', 'vous', 'lui', 'eux', 'moi', 'toi', 'se', 'ne', 'pas',
+    'leur', 'leurs', 'mes', 'tes', 'notre', 'nos', 'votre', 'vos',
+    'dans', 'sur', 'sous', 'avec', 'entre', 'chez', 'vers', 'depuis', 'avant', 'après', 'apres',
+    'sont', 'être', 'etre', 'été', 'était', 'etait', 'ont', 'avons', 'avez', 'avoir',
+    'très', 'tres', 'aussi', 'tout', 'tous', 'toute', 'toutes', 'même', 'ici', 'là',
+];
+
+/** German function words (MEM-G122). */
+const GERMAN_STOPWORDS = [
+    'der', 'den', 'dem', 'ein', 'eine', 'einen', 'einem', 'einer', 'eines',
+    'und', 'oder', 'aber', 'sondern', 'denn', 'dass', 'daß', 'weil', 'wenn', 'ob', 'als',
+    'wie', 'wo', 'wer', 'wann', 'warum', 'welche', 'welcher', 'welches',
+    'von', 'zu', 'zum', 'zur', 'auf', 'aus', 'bei', 'nach', 'über', 'unter', 'vor',
+    'durch', 'für', 'gegen', 'ohne', 'um', 'bis', 'seit', 'zwischen',
+    'ich', 'sie', 'wir', 'ihr', 'mich', 'mir', 'dich', 'sich', 'uns', 'euch',
+    'ihm', 'ihn', 'ihnen', 'mein', 'meine', 'dein', 'deine', 'sein', 'seine', 'ihre', 'unser', 'unsere',
+    'kein', 'keine', 'nicht', 'nur', 'noch', 'schon', 'sehr', 'auch', 'hier', 'dort', 'dann', 'doch', 'jetzt', 'nein',
+    'sind', 'bist', 'waren', 'wird', 'werden', 'wurde', 'wurden', 'habe', 'haben', 'hatte', 'hatten',
+    'kann', 'können', 'konnen', 'muss', 'müssen', 'mussen', 'soll', 'sollte',
+    'diese', 'dieser', 'dieses', 'diesem', 'diesen', 'alle', 'alles', 'etwas',
+];
+
+/**
+ * Function words recall never keys on: English (plus the code-question filler "use", "need"),
+ * Spanish, French and German — four of the five product locales. Chinese needs no list: it is
+ * tokenized as character bigrams. One merged set, so a mixed-language question needs no locale.
+ * Each entry is NFKC-normalised, the form contentTokens compares against.
+ */
+export const RECALL_STOPWORDS: ReadonlySet<string> = new Set(
+    [...ENGLISH_STOPWORDS, ...SPANISH_STOPWORDS, ...FRENCH_STOPWORDS, ...GERMAN_STOPWORDS].map((w) => w.normalize('NFKC')),
+);
 
 /**
  * Fold a plural to its singular stem by dropping one trailing "s" ("logs" → "log",

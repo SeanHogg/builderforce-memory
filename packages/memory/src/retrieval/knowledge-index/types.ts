@@ -73,6 +73,11 @@ export interface KnowledgeIndexEntry {
     keys: readonly string[];
 }
 
+/** An undo record taken by `KnowledgeIndex.journal`: opaque, except which ids it covers. */
+export interface KnowledgeIndexJournal {
+    readonly ids: readonly string[];
+}
+
 export interface KnowledgeIndex {
     /** Inserts or replaces; skips docs whose hash is unchanged. */
     upsert(docs: IndexDoc[]): Promise<void>;
@@ -99,6 +104,20 @@ export interface KnowledgeIndex {
      * against it (an unchanged hash and keys change nothing), including after a load from disk. Optional, like `ids`.
      */
     entry?(id: string): KnowledgeIndexEntry | undefined;
+    /**
+     * An undo record of `ids`: what the index holds of each right now (its whole card, vector included), or that it holds
+     * nothing. Costs one reference per id, never a copy of the index. Pass it to `restore` to undo every `upsert` and `remove`
+     * of those ids made since. Optional, like `ids`.
+     */
+    journal?(ids: Iterable<string>): KnowledgeIndexJournal;
+    /**
+     * Puts every id of `journal` back as it was when journaled: a card it held is put back exactly (text, hash, keys, vector),
+     * a card it did not hold is removed. The digest and every search are then those of that moment, for those ids. A journal
+     * from another index throws. Precondition: no `compact()` between `journal` and `restore`. A compaction rebuilds the
+     * coded snapshot and clears pending vectors, so the journaled cards could not be put back exactly: `restore` then throws
+     * and changes nothing. Optional, like `journal`.
+     */
+    restore?(journal: KnowledgeIndexJournal): void;
     size(): number;
     serialize(): Uint8Array;
 }
