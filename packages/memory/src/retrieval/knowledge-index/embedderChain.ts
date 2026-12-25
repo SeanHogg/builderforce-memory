@@ -31,6 +31,12 @@ export interface EmbedderDeclaration {
     model: string;
     /** The embed recipe's revision (text preparation + pooling). Bump it when either changes. */
     revision: string;
+    /**
+     * Every revision the link's engine may report, oldest first; absent ⇒ only `revision`. The order is a rule: a store
+     * holding a later revision's vectors is never rebuilt for an engine that reports an earlier one. A host labels vectors
+     * with the revision the ENGINE reported, never with `revision`.
+     */
+    acceptedRevisions?: readonly string[];
     pooling: EmbeddingPooling;
     normalised: boolean;
     /** The fixed width, where a vendor states one. Absent ⇒ read from the loaded model. */
@@ -42,7 +48,11 @@ export interface EmbedderDeclaration {
 /**
  * Bonsai 4B. Recipe `r1`: the input's tokens, then the model's end-of-sequence token; the
  * hidden state of that LAST token after the output norm is the vector (the Qwen3-Embedding
- * convention), L2-normalised.
+ * convention), L2-normalised. Recipe `r2` is `r1` with the model's own YaRN position scaling
+ * applied, which `r1` engines left out, so the two give different vectors for one text.
+ *
+ * `revision` stays `r1`: installed readers compare an engine's answer with it and refuse any
+ * other. A reader that knows `acceptedRevisions` takes both.
  */
 const BONSAI: EmbedderDeclaration = {
     id: 'bonsai',
@@ -50,6 +60,7 @@ const BONSAI: EmbedderDeclaration = {
     vendor: 'bfi',
     model: 'bonsai-4b-q1_0',
     revision: 'r1',
+    acceptedRevisions: ['r1', 'r2'],
     pooling: 'last-token',
     normalised: true,
     surfaces: ['vscode', 'agent-runtime', 'browser'],
@@ -143,8 +154,17 @@ export function embedderChainFor(surface: EmbedderSurface): readonly EmbedderDec
 /**
  * The fingerprint a link's vectors carry at `dimension` (the engine's measured width, or
  * the declaration's own). Throws when neither names one.
+ *
+ * `revision` is the one the ENGINE reported, and it must be one the link accepts. Pass it for
+ * every link that runs on our own engine (`bfi`): without it the label is the declared
+ * `link.revision`, which says nothing about the vectors a newer engine made. Leave it out only
+ * for a link whose vendor reports no revision (a hosted API, Workers AI).
  */
-export function declaredEmbedderFingerprint(link: EmbedderDeclaration, dimension: number | undefined = link.dimension): string {
+export function declaredEmbedderFingerprint(
+    link: EmbedderDeclaration, dimension: number | undefined = link.dimension, revision: string = link.revision,
+): string {
+    const accepted = link.acceptedRevisions ?? [link.revision];
+    if (!accepted.includes(revision)) throw new Error(`embedder ${link.id}: revision ${revision} is not accepted (${accepted.join(', ')})`);
     if (dimension === undefined) throw new Error(`embedder ${link.id}: no dimension declared or measured`);
     if (link.dimension !== undefined && dimension !== link.dimension) {
         throw new Error(`embedder ${link.id}: measured ${dimension} dimensions, declared ${link.dimension}`);
@@ -152,7 +172,7 @@ export function declaredEmbedderFingerprint(link: EmbedderDeclaration, dimension
     return formatEmbeddingFingerprint({
         vendor: link.vendor,
         model: link.model,
-        revision: link.revision,
+        revision,
         dimension,
         pooling: link.pooling,
         normalised: link.normalised,

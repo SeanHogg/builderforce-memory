@@ -107,6 +107,26 @@ describe('the declared embedder chain', () => {
         expect(() => declaredEmbedderFingerprint(failover, 768)).toThrow(/declared 1024/);
     });
 
+    it('regression: Bonsai accepts r1 and r2, oldest first, while its declared revision stays r1 for installed readers', () => {
+        const [bonsai, failover] = EMBEDDER_CHAIN as readonly [typeof EMBEDDER_CHAIN[0], typeof EMBEDDER_CHAIN[0]];
+        expect(bonsai!.revision).toBe('r1');
+        expect(bonsai!.acceptedRevisions).toEqual(['r1', 'r2']);
+        expect(failover!.acceptedRevisions).toBeUndefined();
+        // A host labels vectors with the revision the engine reported: another label, so the two are never compared.
+        const r2 = declaredEmbedderFingerprint(bonsai!, 2560, 'r2');
+        expect(r2).toBe('emb1|bfi|bonsai-4b-q1_0|r2|2560|last-token|l2');
+        // The form a host uses that must also run on a package from before the argument.
+        expect(declaredEmbedderFingerprint({ ...bonsai!, revision: 'r2' }, 2560)).toBe(r2);
+        expect(declaredEmbedderFingerprint(bonsai!, 2560, 'r1')).toBe(declaredEmbedderFingerprint(bonsai!, 2560));
+        expect(isFingerprintCurrent(declaredEmbedderFingerprint(bonsai!, 2560), r2)).toBe(false);
+    });
+
+    it('regression: refuses to label vectors with a revision the link does not accept', () => {
+        const [bonsai, failover] = EMBEDDER_CHAIN as readonly [typeof EMBEDDER_CHAIN[0], typeof EMBEDDER_CHAIN[0]];
+        expect(() => declaredEmbedderFingerprint(bonsai!, 2560, 'r3')).toThrow(/r3 is not accepted \(r1, r2\)/);
+        expect(() => declaredEmbedderFingerprint(failover!, undefined, 'r2')).toThrow(/r2 is not accepted \(r1\)/);
+    });
+
     it('never gives the two links one fingerprint, so their vectors cannot be mixed', () => {
         const [bonsai, failover] = EMBEDDER_CHAIN as readonly [typeof EMBEDDER_CHAIN[0], typeof EMBEDDER_CHAIN[0]];
         expect(isFingerprintCurrent(declaredEmbedderFingerprint(bonsai, 1024), declaredEmbedderFingerprint(failover))).toBe(false);

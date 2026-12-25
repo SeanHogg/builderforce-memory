@@ -58,7 +58,7 @@ import type { FileStat, GitHints, HashCache, StatDelta, StatRow, StatSet, isRacy
 import type { elidedResultStub,elideRunResults, RunElisionBudget, TranscriptMessage, windowed } from '../working/index.js';
 import type {
     EmbedderDeclaration, EmbedderPort, EmbedderSurface, HostedEmbedderProvider, EmbeddingFingerprint, EmbeddingPooling, FingerprintStatus,
-    fingerprintStatus, formatEmbeddingFingerprint, isFingerprintCurrent, parseEmbeddingFingerprint,
+    declaredEmbedderFingerprint, fingerprintStatus, formatEmbeddingFingerprint, isFingerprintCurrent, parseEmbeddingFingerprint,
 } from '../retrieval/knowledge-index/index.js';
 import type {
     EntryKind, LongTermArea, LongTermFact, ManifestMigration, PromotionInput, UpgradePlan, UpgradeResult, UpgradeStep, WorkspaceFs, WorkspaceManifest,
@@ -608,6 +608,11 @@ export type EmbedderPort_is_string_fingerprint = Expect<Equal<EmbedderPort['fing
 export type HostedEmbedderProvider_values = Expect<Equal<HostedEmbedderProvider, 'openai' | 'gemini' | 'voyage'>>;
 export type EmbedderSurface_values =Expect<Equal<EmbedderSurface, 'vscode' | 'agent-runtime' | 'browser' | 'api'>>;
 export type EmbedderDeclaration_dimension_is_optional = Expect<Equal<IsOptional<EmbedderDeclaration, 'dimension'>, true>>;
+export type EmbedderDeclaration_acceptedRevisions = Expect<Equal<EmbedderDeclaration['acceptedRevisions'], readonly string[] | undefined>>;
+export type declaredEmbedderFingerprint_signature = Expect<Equal<
+    typeof declaredEmbedderFingerprint, (link: EmbedderDeclaration, dimension?: number | undefined, revision?: string) => string
+>>;
+export type EmbedderDeclaration_acceptedRevisions_is_optional = Expect<Equal<IsOptional<EmbedderDeclaration, 'acceptedRevisions'>, true>>;
 
 /* ── .builderforce/ workspace manifest, upgrade and long-term memory (`./workspace`) ───────────────────────── */
 export type EntryKind_values = Expect<Equal<EntryKind, 'committed' | 'machine-local'>>;

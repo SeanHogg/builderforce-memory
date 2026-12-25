@@ -1,5 +1,16 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## Unreleased
+
+### Added — `EmbedderDeclaration.acceptedRevisions`: the embedding revisions a link's engine may report
+
+- Optional `acceptedRevisions?: readonly string[]`, oldest first. Absent means only `revision`. Bonsai's link declares `['r1', 'r2']`.
+- `r2` is the `r1` recipe with the model's own YaRN position scaling applied. The two give different vectors for one text, so their fingerprints differ and a store never mixes them.
+- `BONSAI.revision` stays `r1`: installed readers compare an engine's answer with it and refuse any other. A host that reads the new field accepts both, and labels vectors with the revision its engine reported.
+- `declaredEmbedderFingerprint(link, dimension?, revision?)` takes that revision as a new optional third argument and throws when the link does not accept it. Without it the label is the declared `link.revision`, as before, so existing calls are unchanged. A package from before this release ignores a third argument: a consumer that must also run on one passes `{ ...link, revision }` instead.
+- The order is a rule for hosts: vectors of a later revision are not rebuilt for an engine that reports an earlier one.
+- Additive only: no name is added or removed in `exports.snapshot.json` and there is no storage format change. Pinned in `src/contract/types.contract.test.ts` (`EmbedderDeclaration_acceptedRevisions`). Tests: `tests/embedding-fingerprint.test.ts`.
+
 ## 2026.10.112
 
 ### Added — `./retrieval`: the persisted web-search analyzer on the shared content-token pipeline (MEM-G121)
