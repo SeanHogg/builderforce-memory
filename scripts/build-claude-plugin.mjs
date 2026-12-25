@@ -84,6 +84,7 @@ const files = {
   "hooks/bfmem-hook.mjs": bfmemHookSource(null),
   "skills/builderforce-memory/SKILL.md": companionSkillMd(),
   "README.md": readme(pkg.version),
+  LICENSE: fs.readFileSync(path.join(ROOT, "LICENSE"), "utf8").replace(/\r\n/g, "\n"),
 };
 
 emitFiles(PLUGIN_DIR, files, {
@@ -136,6 +137,6 @@ Override with \`BUILDERFORCE_MEMORY_FILE\`.
 
 ## License
 
-MIT
+MIT © 2026 Sean Hogg. You may use, change and sell this code. Any copy, or substantial part of it, must keep the copyright notice and permission notice in [LICENSE](./LICENSE).
 `;
 }

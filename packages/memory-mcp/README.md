@@ -291,3 +291,7 @@ Every overwrite of a shared store file (`SharedJsonFile`: the snapshot, the arch
 (SDK transport), `@seanhogg/builderforce-memory` + `fake-indexeddb` (local backend) are
 **optional peers**, imported indirectly — install only what your transport/backend
 needs.
+
+## License
+
+MIT © 2026 Sean Hogg. You may use, change and sell this code. Any copy, or substantial part of it, must keep the copyright notice and permission notice in [LICENSE](./LICENSE).
