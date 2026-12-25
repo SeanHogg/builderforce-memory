@@ -35,6 +35,9 @@ jobs:
           # with package.json.
           - name: Generated artifacts in sync
             run: pnpm plugin:check && pnpm registry:check
+          # Every publishable package carries the root LICENSE, word for word.
+          - name: License files
+            run: node scripts/check-license-files.mjs && node --test scripts/check-license-files.test.mjs
     steps:
       - uses: actions/checkout@v7
 
