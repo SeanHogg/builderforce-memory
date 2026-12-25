@@ -106,6 +106,7 @@ export {
 export type { StdioServerSpec, ServerSpecOptions, ResolveMemoryFileOptions } from "./install/server-spec.js";
 export { installMemoryServer, installMemoryServerWithSharedConfig } from "./install/install.js";
 export type { InstallOptions, InstallResult, InstallStatus, HostSelector, FsLike } from "./install/install.js";
+export { installLocalRuntime, defaultRuntimeDir, runtimeBinPath, MCP_BIN_RELATIVE } from "./install/local-runtime.js";
 export { HOSTS, SERVER_KEY, findHost } from "./install/hosts.js";
 export type { HostAdapter, HostEnv, ConfigFormat } from "./install/hosts.js";
 // Claude Code "memory combo" — hooks (SessionStart/PreCompact/UserPromptSubmit/Stop)

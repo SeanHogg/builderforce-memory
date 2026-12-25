@@ -4,7 +4,7 @@
  * Claude Agent SDK as:
  *   mcpServers: {
  *     builderforce_memory: { type: "stdio", command: "npx",
- *                            args: ["-y", "@seanhogg/builderforce-memory-mcp"] }
+ *                            args: ["--prefer-offline", "-y", "@seanhogg/builderforce-memory-mcp@<version>"] }
  *   }
  */
 

@@ -156,6 +156,13 @@ export interface ServerSpecOptions {
      * package via `npx` — for development against a checkout.
      */
     localBin?: string;
+    /**
+     * Pins the published package (`name@version`) and adds `--prefer-offline`, so
+     * npx starts from its cache instead of querying the npm registry on every
+     * launch (the registry round-trip is what blew the 30 s MCP connect timeout).
+     * Ignored when `localBin` is set.
+     */
+    version?: string;
 }
 
 /** Published package + bin. The bin name matches the unscoped package name. */
@@ -185,6 +192,10 @@ function specEnv(opts: ServerSpecOptions): Record<string, string> | undefined {
 /**
  * Build the stdio launch spec. On Windows `npx` is a `.cmd` shim that an MCP
  * launcher must invoke through `cmd`; `node` + a local path needs no shell.
+ *
+ * With `version` the npx form is pinned and `--prefer-offline`. Without it the
+ * args are unchanged: `--prefer-offline` on an unpinned spec would freeze the
+ * install on whatever the cache first resolved.
  */
 export function buildServerSpec(opts: ServerSpecOptions = {}): StdioServerSpec {
     const platform = opts.platform ?? process.platform;
@@ -194,7 +205,10 @@ export function buildServerSpec(opts: ServerSpecOptions = {}): StdioServerSpec {
         return { command: "node", args: [opts.localBin], ...(env ? { env } : {}) };
     }
 
-    const npxArgs = ["-y", "-p", MCP_PACKAGE, ...RUNTIME_PEERS.flatMap((p) => ["-p", p]), MCP_BIN];
+    const peerArgs = RUNTIME_PEERS.flatMap((p) => ["-p", p]);
+    const npxArgs = opts.version
+        ? ["--prefer-offline", "-y", "-p", `${MCP_PACKAGE}@${opts.version}`, ...peerArgs, MCP_BIN]
+        : ["-y", "-p", MCP_PACKAGE, ...peerArgs, MCP_BIN];
 
     if (platform === "win32") {
         return { command: "cmd", args: ["/c", "npx", ...npxArgs], ...(env ? { env } : {}) };

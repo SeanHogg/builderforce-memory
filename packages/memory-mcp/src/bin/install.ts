@@ -11,18 +11,29 @@
  *   builderforce-memory-install --memory-file=/path/mem.json # shared store path
  *   builderforce-memory-install --readonly                   # recall-only
  *   builderforce-memory-install --local=/abs/dist/bin/stdio.js  # dev: local bin
+ *   builderforce-memory-install --npx                        # register the pinned npx form, no local runtime
+ *   builderforce-memory-install --runtime-dir=/path          # where the local runtime goes
+ *
+ * By default the server is installed into ~/.builderforce-memory/server and hosts
+ * launch `node <bin>` — no npm registry lookup at startup, so no MCP connect
+ * timeout. Re-running the installer updates that runtime to this version.
  *
  * The store defaults to ~/.builderforce-memory/memory.json so every agent on
  * the machine shares one memory. Re-running is safe (idempotent + .bak backups).
  */
 
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import nodeFs from "node:fs";
 import { HOSTS } from "../install/hosts.js";
 import { installMemoryServerWithSharedConfig, type HostSelector } from "../install/install.js";
 import { installClaudeCombo } from "../install/claude-hooks.js";
+import { installLocalRuntime } from "../install/local-runtime.js";
 import { MEMORY_FILE_ENV, resolveMemoryFile } from "../install/server-spec.js";
+
+// dist/bin/install.js → the package root's package.json (published layout).
+const { version } = createRequire(import.meta.url)("../../package.json") as { version: string };
 
 function argValue(name: string): string | undefined {
     const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -39,6 +50,11 @@ if (hasFlag("help") || hasFlag("h")) {
             "  --memory-file=<path> JSON snapshot path (default: ~/.builderforce-memory/memory.json)",
             "  --readonly           recall-only (no remember/forget)",
             "  --local=<path>       run a locally-built stdio bin via node (dev)",
+            "  --npx                register the pinned npx launch instead of a local runtime",
+            "  --runtime-dir=<path> local server runtime dir (default: ~/.builderforce-memory/server)",
+            "",
+            "By default the server is installed into the runtime dir and hosts run `node <bin>`",
+            "(no registry lookup at startup). Re-run the installer to update that runtime.",
             "",
             `Known hosts: ${HOSTS.map((h) => h.id).join(", ")}`,
             "",
@@ -62,11 +78,22 @@ try {
     memoryFile = override || resolveMemoryFile(process.env, undefined, {
         log: (line) => process.stderr.write(line + "\n"),
     });
+    let localBin = argValue("local");
+    if (!localBin && !hasFlag("npx")) {
+        try {
+            const runtime = installLocalRuntime({ version, dir: argValue("runtime-dir") });
+            localBin = runtime.bin;
+            process.stdout.write(`✓ Local server runtime: ${runtime.dir}\n`);
+        } catch (err) {
+            process.stderr.write(`✗ Local server runtime: ${String((err as Error).message ?? err)} — falling back to npx\n`);
+        }
+    }
     results = await installMemoryServerWithSharedConfig({
         hosts,
         ...(override ? { memoryFile: override } : {}),
         readonly: hasFlag("readonly"),
-        localBin: argValue("local"),
+        localBin,
+        version,
     });
 } catch (err) {
     process.stderr.write(`✗ ${String((err as Error).message ?? err)}\n`);

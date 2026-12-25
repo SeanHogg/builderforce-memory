@@ -190,6 +190,12 @@ and Claude hooks that pinned the legacy path. Use `--memory-file` or
 `BUILDERFORCE_MEMORY_FILE` for an explicit store. `--readonly` drops the write
 tools. `--local=<dist/bin/stdio.js>` runs a checkout for development.
 
+By default the installer also installs the server into `~/.builderforce-memory/server`
+and registers `node <that>/dist/bin/stdio.js` — no `npx`, so no npm registry lookup
+when the host starts the server (a slow lookup could exceed the host's MCP connect
+timeout). Re-running the installer updates that runtime. `--runtime-dir=<path>` moves
+it; `--npx` skips it and registers the version-pinned `npx --prefer-offline` launch.
+
 The same launch spec is exported for programmatic use:
 `buildServerSpec()` / `installMemoryServer()` (see `src/install/`).
 
@@ -219,7 +225,7 @@ npx -y @seanhogg/builderforce-memory-mcp        # serves the local MemoryStore o
 
 ```ts
 mcpServers: {
-  builderforce_memory: { type: "stdio", command: "npx", args: ["-y", "@seanhogg/builderforce-memory-mcp"] },
+  builderforce_memory: { type: "stdio", command: "npx", args: ["--prefer-offline", "-y", "@seanhogg/builderforce-memory-mcp@<version>"] },
 }
 ```
 

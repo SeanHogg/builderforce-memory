@@ -50,9 +50,13 @@ const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "packages", "memory-mcp",
  * shared across platforms — so it uses the portable `npx` form and relies on
  * Claude Code's own launcher, rather than the platform-specific `cmd /c` wrapper
  * the installer writes into a machine's config.
+ *
+ * The spec is pinned to this release and carries `--prefer-offline`, so a cached
+ * plugin install starts without querying the npm registry (an unpinned launch
+ * did, and could exceed Claude Code's MCP connect timeout).
  */
 const mcpServers = {
-  "builderforce-memory": buildServerSpec({ platform: "linux" }),
+  "builderforce-memory": buildServerSpec({ platform: "linux", version: pkg.version }),
 };
 
 const manifest = {

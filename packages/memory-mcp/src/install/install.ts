@@ -105,6 +105,7 @@ export function installMemoryServer(opts: InstallOptions = {}): InstallResult[] 
         readonly: opts.readonly,
         platform: opts.platform ?? hostEnv.platform,
         localBin: opts.localBin,
+        version: opts.version,
     });
 
     const hosts = resolveHosts(selector, fs, hostEnv);
