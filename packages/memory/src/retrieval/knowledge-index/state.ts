@@ -10,6 +10,9 @@ import { LexicalIndex } from './lexical.js';
 import { isFingerprintCurrent } from './fingerprint.js';
 import { foldKey } from './tokenize.js';
 
+/** The `exactBelow` default of 2026.10.30 to 2026.10.112, which every index written with the defaults of its day carries. */
+export const EARLIER_EXACT_BELOW = 20_000;
+
 export const DEFAULT_INDEX_PARAMS: Readonly<IndexParams> = Object.freeze({
     m: 16,
     efConstruction: 200,
@@ -18,8 +21,17 @@ export const DEFAULT_INDEX_PARAMS: Readonly<IndexParams> = Object.freeze({
     rerankFactor: 4,
     lean: false,
     rrfK: 60,
-    exactBelow: 20000,
+    exactBelow: 200_000,
 });
+
+/**
+ * The params the next compaction works under. A stored index carries the defaults it was created with, so without this an
+ * index from before {@link EARLIER_EXACT_BELOW} was raised would keep building a graph that takes hours. A caller that chose
+ * exactly the old default is not told apart from one that chose nothing.
+ */
+export function currentParams(params: IndexParams): IndexParams {
+    return params.exactBelow === EARLIER_EXACT_BELOW ? { ...params, exactBelow: DEFAULT_INDEX_PARAMS.exactBelow } : params;
+}
 
 /** One live card. `vec` is its unit float embedding while it is not yet in the graph. */
 export interface DocEntry {

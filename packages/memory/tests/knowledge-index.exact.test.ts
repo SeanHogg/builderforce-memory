@@ -37,7 +37,7 @@ async function bruteForce(embedder: EmbedderPort, docs: readonly IndexDoc[], q: 
 
 describe('exact mode', () => {
     it('is the default below exactBelow and builds no graph', async () => {
-        expect(DEFAULT_INDEX_PARAMS.exactBelow).toBe(20000);
+        expect(DEFAULT_INDEX_PARAMS.exactBelow).toBe(200_000);
         const index = await buildIndex(makeDocs(300), makeEmbedder(16), FAST);
         expect(index.storage()).toEqual(expect.objectContaining({ mode: 'exact', nodes: 300, graphBytes: 0, codeBytes: 300 * 16 }));
     });

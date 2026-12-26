@@ -14,12 +14,13 @@
 import type { EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, IndexParams, IndexTier, KnowledgeIndex, KnowledgeIndexEntry, KnowledgeIndexJournal, SimilarPair } from './types.js';
 import { availableTiers, canonicalKeys, createState, denseReady, graphNode, indexKeys, type DocEntry, type IndexState } from './state.js';
 import { EmbeddingCache } from './embeddings.js';
-import { cascadeSearch, denseCandidates, type SearchContext } from './cascade.js';
+import { runSteps, runStepsWithin, type CooperativeBudget, type Steps } from '../../knowledge/cooperative.js';
+import { cascadeSearch, denseCandidates, type SearchContext, type SearchOptions } from './cascade.js';
 import { compactState } from './compact.js';
 import { expandHits } from './expand.js';
 import { similarPairs } from './pairs.js';
-import { hashDocText, stateDigest } from './digest.js';
-import { deserializeState, serializeState } from './serialize.js';
+import { digestSteps, hashDocText } from './digest.js';
+import { deserializeState, deserializeSteps, serializeSteps } from './serialize.js';
 
 /** A journaled card: the entry object and its keys at journal time. */
 interface JournaledDoc { doc: DocEntry; keys: string[] }
@@ -43,6 +44,8 @@ const sameKeys = (a: readonly string[], b: readonly string[]): boolean => a.leng
 class DeterministicKnowledgeIndex implements KnowledgeIndex {
     private readonly _cache: EmbeddingCache | undefined;
     private _digest: string | null = null;
+    /** Counts the changes, so a cooperative read of the whole state notices one that came in between its pauses. */
+    private _changes = 0;
 
     constructor(
         private readonly _state: IndexState,
@@ -72,12 +75,13 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
             s.lexical.set(entry.id, entry.text);
             changed.push(entry);
         }
-        this._digest = null;
+        this._changed();
         if (!denseReady(s, this._embedder) || !this._cache) return;
         // Only the cards that are live and not already coded in the graph need a vector.
         const toEmbed = changed.filter((e) => s.docs.get(e.id) === e && graphNode(s, e.id) < 0);
         const vecs = await this._cache.vectors(toEmbed);
         toEmbed.forEach((e, i) => { e.vec = vecs[i]; });
+        this._changes++;
     }
 
     remove(ids: string[]): void {
@@ -89,10 +93,10 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
             s.lexical.delete(id);
             s.docs.delete(id);
         }
-        this._digest = null;
+        this._changed();
     }
 
-    search(q: string, opts?: { k?: number; tiers?: IndexTier[] }): Promise<IndexHit[]> {
+    search(q: string, opts?: SearchOptions): Promise<IndexHit[]> {
         return cascadeSearch(this._ctx, q, opts);
     }
 
@@ -104,13 +108,22 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
         return similarPairs(this._state, opts);
     }
 
-    async compact(): Promise<void> {
-        await compactState(this._state, this._embedder, this._cache);
+    async compact(budget?: CooperativeBudget): Promise<void> {
+        await compactState(this._state, this._embedder, this._cache, budget);
+        this._changed();
+    }
+
+    private _changed(): void {
         this._digest = null;
+        this._changes++;
     }
 
     digest(): string {
-        return (this._digest ??= stateDigest(this._state));
+        return (this._digest ??= runSteps(digestSteps(this._state)));
+    }
+
+    async digestCooperative(budget: CooperativeBudget): Promise<string> {
+        return (this._digest ??= await this._unchanged(digestSteps(this._state), budget));
     }
 
     tiers(): IndexTier[] {
@@ -171,7 +184,7 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
                 s.lexical.set(id, was.doc.text);
             }
         }
-        this._digest = null;
+        this._changed();
     }
 
     entry(id: string): KnowledgeIndexEntry | undefined {
@@ -185,7 +198,23 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
     }
 
     serialize(): Uint8Array {
-        return serializeState(this._state);
+        return runSteps(serializeSteps(this._state));
+    }
+
+    serializeCooperative(budget: CooperativeBudget): Promise<Uint8Array> {
+        return this._unchanged(serializeSteps(this._state), budget);
+    }
+
+    /** `steps` over the whole state within `budget`; refuses the outcome when the state changed during a pause. */
+    private _unchanged<T>(steps: Steps<T>, budget: CooperativeBudget): Promise<T> {
+        const at = this._changes;
+        return runStepsWithin(steps, {
+            due: () => budget.due(),
+            pause: async () => {
+                await budget.pause();
+                if (this._changes !== at) throw new Error('knowledge-index: the index changed while it was being read; keep writes out until the read ends');
+            },
+        });
     }
 
     /**
@@ -230,6 +259,10 @@ export type DeterministicKnowledgeIndexType = KnowledgeIndex & {
     restore(journal: KnowledgeIndexJournal): void;
     denseCandidates(q: string, n: number): Promise<string[]>;
     storage(): KnowledgeIndexStorage;
+    /** `digest()`, pausing by `budget`. Rejects when the index changes meanwhile. */
+    digestCooperative(budget: CooperativeBudget): Promise<string>;
+    /** `serialize()`, pausing by `budget`: the same bytes. Rejects when the index changes meanwhile. */
+    serializeCooperative(budget: CooperativeBudget): Promise<Uint8Array>;
 };
 
 export function createKnowledgeIndex(
@@ -244,6 +277,11 @@ export function createKnowledgeIndex(
  */
 export function loadKnowledgeIndex(bytes: Uint8Array, embedder?: EmbedderPort): DeterministicKnowledgeIndexType {
     return new DeterministicKnowledgeIndex(deserializeState(bytes), embedder);
+}
+
+/** {@link loadKnowledgeIndex}, pausing by `budget`: a large index does not hold the host's thread while it loads. */
+export async function loadKnowledgeIndexCooperative(bytes: Uint8Array, embedder: EmbedderPort | undefined, budget: CooperativeBudget): Promise<DeterministicKnowledgeIndexType> {
+    return new DeterministicKnowledgeIndex(await runStepsWithin(deserializeSteps(bytes), budget), embedder);
 }
 
 export type { EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, IndexParams, IndexTier, KnowledgeIndex, KnowledgeIndexEntry, KnowledgeIndexJournal, SimilarPair } from './types.js';

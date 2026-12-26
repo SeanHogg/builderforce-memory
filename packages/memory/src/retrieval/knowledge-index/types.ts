@@ -6,6 +6,8 @@
  * (`compareHits`), an insertion-order-free graph, integer (int8) traversal similarity.
  */
 
+import type { CooperativeBudget } from '../../knowledge/cooperative.js';
+
 /** One card. `id` is stable (a knowledge-graph NodeRef); `hash` defaults to a hash of `text`. */
 export interface IndexDoc {
     id: string;
@@ -53,7 +55,10 @@ export interface IndexParams {
      * Below this many cards, `compact()` builds no graph: the dense tier is an exact
      * integer scan over every int8 code (no construction cost, trivially deterministic).
      * At or above it, the HNSW graph is built. 0 always builds the graph. A u32
-     * (it is serialized and hashed as one). Default 20000.
+     * (it is serialized and hashed as one). Default 200000: a graph costs tens of milliseconds of building per card
+     * against about 10 microseconds of scanning per card and query (2,560 dims), so it pays only after thousands of
+     * queries per compaction, at any size. The threshold bounds the latency of one scan. An index stored with the
+     * earlier default (20000) takes this one at its next compaction.
      */
     exactBelow: number;
 }
@@ -82,14 +87,21 @@ export interface KnowledgeIndex {
     /** Inserts or replaces; skips docs whose hash is unchanged. */
     upsert(docs: IndexDoc[]): Promise<void>;
     remove(ids: string[]): void;
-    /** Cascade: exact → lexical → dense (when an embedder of the stored fingerprint is present) → RRF → compareHits. */
-    search(q: string, opts?: { k?: number; tiers?: IndexTier[] }): Promise<IndexHit[]>;
+    /**
+     * Cascade: exact → lexical → dense (when an embedder of the stored fingerprint is present) → RRF → compareHits.
+     * `budget` pauses its long loops when it is due; the result is the same. A package from before 2026.10.113 ignores it.
+     */
+    search(q: string, opts?: { k?: number; tiers?: IndexTier[]; budget?: CooperativeBudget }): Promise<IndexHit[]>;
     /** Adds graph neighbours (score × weight × 0.5 per hop), re-ordered by compareHits. */
     expand(hits: IndexHit[], graph: GraphNeighbours, opts?: { hops?: 1 | 2; edgeKinds?: string[] }): IndexHit[];
     /** Deterministic near-duplicate pairs over int8 codes; `idPrefix` filters (e.g. `src:`). */
     similarPairs(opts: { minSimilarity: number; maxPairs: number; idPrefix?: string }): SimilarPair[];
-    /** Canonical rebuild (ids sorted) — the same doc set + fingerprint ⇒ the same bytes. */
-    compact(): Promise<void>;
+    /**
+     * Canonical rebuild (ids sorted) — the same doc set + fingerprint ⇒ the same bytes. With a `budget` it pauses whenever that
+     * is due, so a large index does not hold the caller's thread; the bytes are the same. The caller keeps writes out until
+     * it resolves. A package from before 2026.10.113 ignores the budget.
+     */
+    compact(budget?: CooperativeBudget): Promise<void>;
     /** sha-256 hex over the canonical state. */
     digest(): string;
     /** Tiers available right now (dense only with a matching embedder). */

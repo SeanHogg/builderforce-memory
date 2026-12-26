@@ -14,23 +14,64 @@
  * The int8 scale is fitted at the first compaction and fixed after it. An embedder
  * whose fingerprint differs from the stored one is never mixed in: compaction
  * drops every stored vector and code and re-embeds all cards under it.
+ *
+ * With a budget every step pauses when it is due, down to one card at a time, and
+ * the terms of the lexical tier are built here too, so the first search after it
+ * does not build them in one block. The new snapshot is published at the end, in
+ * one step; the bytes are the same with and without a budget.
  */
 
 import { compareIds } from '../order.js';
+import type { CooperativeBudget } from '../../knowledge/cooperative.js';
 import type { EmbedderPort } from './types.js';
-import { graphNode, modeFor, type DocEntry, type IndexState } from './state.js';
+import { currentParams, graphNode, modeFor, type DocEntry, type IndexState } from './state.js';
 import type { EmbeddingCache } from './embeddings.js';
-import { fitScale, quantize } from './quantize.js';
+import { maxMagnitude, quantize, scaleFor } from './quantize.js';
 import { buildGraph, EMPTY_GRAPH } from './csr.js';
 import { isFingerprintCurrent } from './fingerprint.js';
 
-/** Float vectors for the docs that have neither a reusable code nor a pending vector. */
-async function vectorsFor(cache: EmbeddingCache, docs: readonly DocEntry[]): Promise<Map<string, Float32Array>> {
-    const vecs = await cache.vectors(docs);
-    return new Map(docs.map((d, i) => [d.id, vecs[i]!]));
+/** The code of every one of `docs` and the scale it is at: a stored code where the card is unchanged, else quantized from its vector. */
+async function codeDocs(
+    state: IndexState,
+    docs: readonly DocEntry[],
+    cache: EmbeddingCache,
+    budget: CooperativeBudget | undefined,
+): Promise<{ codes: Int8Array[]; scale: number }> {
+    const old = state.compacted;
+    const codes = docs.map((d) => {
+        const node = graphNode(state, d.id);
+        return node >= 0 && state.scale > 0 ? old!.codes[node] : undefined;
+    });
+    // Dropped one by one below, as each card is coded.
+    const floats: Array<Float32Array | undefined> = docs.map((d, i) => (codes[i] ? undefined : d.vec));
+    const missing = docs.map((_, i) => i).filter((i) => !codes[i] && !floats[i]);
+    const made = await cache.vectors(missing.map((i) => docs[i]!), budget ? { budget } : {});
+    missing.forEach((i, j) => { floats[i] = made[j]; });
+    made.length = 0;
+
+    let scale = state.scale;
+    if (scale === 0) {
+        let maxAbs = 0;
+        for (const vec of floats) {
+            maxAbs = maxMagnitude(vec!, maxAbs);
+            if (budget?.due()) await budget.pause();
+        }
+        scale = scaleFor(maxAbs);
+    }
+    for (let i = 0; i < docs.length; i++) {
+        codes[i] ??= quantize(floats[i]!, scale);
+        floats[i] = undefined;
+        if (budget?.due()) await budget.pause();
+    }
+    return { codes: codes as Int8Array[], scale };
 }
 
-export async function compactState(state: IndexState, embedder: EmbedderPort | undefined, cache: EmbeddingCache | undefined): Promise<void> {
+export async function compactState(
+    state: IndexState,
+    embedder: EmbedderPort | undefined,
+    cache: EmbeddingCache | undefined,
+    budget?: CooperativeBudget,
+): Promise<void> {
     // Nothing to code with: exact and lexical need no compaction, and a stored
     // graph of another fingerprint is kept for an embedder that matches it.
     if (!embedder || !cache) return;
@@ -49,26 +90,21 @@ export async function compactState(state: IndexState, embedder: EmbedderPort | u
         return;
     }
 
-    const old = state.compacted;
-    const reused = docs.map((d) => {
-        const node = graphNode(state, d.id);
-        return node >= 0 && state.scale > 0 ? old!.codes[node] : undefined;
-    });
-    const missing = await vectorsFor(cache, docs.filter((d, i) => !reused[i] && !d.vec));
-    const floatOf = (d: DocEntry) => d.vec ?? missing.get(d.id)!;
-
-    if (state.scale === 0) state.scale = fitScale(docs.map(floatOf));
-    const codes = docs.map((d, i) => reused[i] ?? quantize(floatOf(d), state.scale));
-
-    const mode = modeFor(state.params, ids.length);
+    const { codes, scale } = await codeDocs(state, docs, cache, budget);
+    const params = currentParams(state.params);
+    const mode = modeFor(params, ids.length);
     const { graph, hubs } = mode === 'graph'
-        ? buildGraph(ids, codes, state.params)
+        ? await buildGraph(ids, codes, params, budget)
         : { graph: EMPTY_GRAPH, hubs: new Uint8Array(ids.length) };
+    if (budget) await state.lexical.build(budget);
+
+    state.params = params;
+    state.scale = scale;
     state.compacted = {
         mode,
         ids,
         hashes: docs.map((d) => d.hash),
-        codes: mode === 'graph' && state.params.lean ? codes.map((code, i) => (hubs[i] ? code : undefined)) : codes,
+        codes: mode === 'graph' && params.lean ? codes.map((code, i) => (hubs[i] ? code : undefined)) : codes,
         hubs,
         graph,
         nodeOf: new Map(ids.map((id, i) => [id, i])),

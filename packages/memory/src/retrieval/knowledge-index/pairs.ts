@@ -6,7 +6,7 @@
  * pairs are the compacted graph's edges on every layer rather than all n² pairs.
  * Exact mode (no graph): {@link exactPairCandidates} — all pairs while they fit
  * `EXACT_PAIR_BUDGET`, deterministic sign-bit blocking above it, never more
- * than the budget. Similarity is {@link cosineInt8} (exact integers,
+ * than its budget. Similarity is {@link cosineInt8} (exact integers,
  * correctly-rounded sqrt/division). The order is total: similarity (quantized
  * 1e-4) descending, then `a`, then `b`, and `a < b` by id in every pair.
  *
@@ -18,7 +18,7 @@ import { compareIds, quantizeScore, DENSE_SCORE_QUANTUM } from '../order.js';
 import type { SimilarPair } from './types.js';
 import { graphNode, type Compacted, type IndexState } from './state.js';
 import { neighboursOf } from './csr.js';
-import { cosineInt8 } from './quantize.js';
+import { cosineInt8, normInt8 } from './quantize.js';
 import { exactPairCandidates } from './scan.js';
 
 export interface SimilarPairsOptions {
@@ -59,8 +59,11 @@ export function similarPairs(state: IndexState, opts: SimilarPairsOptions): Simi
         ? exactPairCandidates(c.codes, c.ids.map((_, node) => node).filter(usable), state.dims)
         : graphPairCandidates(c, usable);
     const pairs: Array<SimilarPair & { q: number }> = [];
+    // Each node is in many pairs, and its norm costs as much as a pair's dot product.
+    const norms = new Float64Array(c.ids.length).fill(-1);
+    const normOf = (node: number): number => (norms[node]! >= 0 ? norms[node]! : (norms[node] = normInt8(c.codes[node]!)));
     for (const [lo, hi] of candidates) {
-        const similarity = cosineInt8(c.codes[lo]!, c.codes[hi]!);
+        const similarity = cosineInt8(c.codes[lo]!, c.codes[hi]!, normOf(lo), normOf(hi));
         if (similarity >= opts.minSimilarity) {
             pairs.push({ a: c.ids[lo]!, b: c.ids[hi]!, similarity, q: quantizeScore(similarity, DENSE_SCORE_QUANTUM) });
         }

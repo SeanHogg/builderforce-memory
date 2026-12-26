@@ -17,6 +17,7 @@
 
 import { reciprocalRankFusion } from '../fusion.js';
 import { compareDenseHits, compareHits } from '../order.js';
+import type { CooperativeBudget } from '../../knowledge/cooperative.js';
 import { cosineSimilarity } from '../../similarity/index.js';
 import type { EmbedderPort, IndexHit, IndexTier } from './types.js';
 import { availableTiers, graphNode, type Compacted, type DocEntry, type IndexState } from './state.js';
@@ -36,6 +37,8 @@ export interface SearchContext {
 export interface SearchOptions {
     k?: number;
     tiers?: IndexTier[];
+    /** Pauses the search's long loops (the exact scan, a first search's term building) when it is due. The result is the same. */
+    budget?: CooperativeBudget;
 }
 
 /** Exact-tier ids for `q`, ascending. */
@@ -76,14 +79,15 @@ async function graphCandidates(ctx: SearchContext, c: Compacted, qc: Int8Array, 
  * plus the best `n` cards not yet compacted. Ids, unordered between the two
  * sources (the rerank orders them).
  */
-export async function denseCandidates(ctx: SearchContext, qv: Float32Array, n: number): Promise<string[]> {
+export async function denseCandidates(ctx: SearchContext, qv: Float32Array, n: number, budget?: CooperativeBudget): Promise<string[]> {
     const { state } = ctx;
     const out = new Set<string>();
     const c = state.compacted;
     if (c && state.scale > 0) {
         const qc = quantize(qv, state.scale);
         const ids = c.mode === 'exact'
-            ? scanCodes(state, c, qc, n).map((hit) => c.ids[hit.node]!)
+            // A card removed while the scan paused is no candidate any more.
+            ? (await scanCodes(state, c, qc, n, budget)).map((hit) => c.ids[hit.node]!).filter((id) => state.docs.has(id))
             : await graphCandidates(ctx, c, qc, n);
         for (const id of ids) out.add(id);
     }
@@ -96,10 +100,10 @@ export async function denseCandidates(ctx: SearchContext, qv: Float32Array, n: n
 }
 
 /** The dense tier: candidates, then float recompute + rerank, best first. */
-async function denseRank(ctx: SearchContext, q: string, n: number): Promise<Array<{ id: string; score: number }>> {
+async function denseRank(ctx: SearchContext, q: string, n: number, budget?: CooperativeBudget): Promise<Array<{ id: string; score: number }>> {
     const cache = ctx.cache!;
     const qv = await cache.query(q);
-    const ids = await denseCandidates(ctx, qv, n);
+    const ids = await denseCandidates(ctx, qv, n, budget);
     const docs = ids.map((id) => ctx.state.docs.get(id)!);
     const needVec = docs.filter((d) => !d.vec);
     const fresh = await cache.vectors(needVec);
@@ -125,11 +129,12 @@ export async function cascadeSearch(ctx: SearchContext, q: string, opts: SearchO
     const exactSet = new Set(exact.map((h) => h.id));
 
     const n = Math.max(k, k * state.params.rerankFactor);
+    if (opts.budget && run.has('lexical')) await state.lexical.build(opts.budget);
     const lexical = run.has('lexical')
         ? state.lexical.search(q, n + exact.length).filter((h) => !exactSet.has(h.id)).map((h) => h.id)
         : [];
     const dense = run.has('dense')
-        ? (await denseRank(ctx, q, n + exact.length)).filter((h) => !exactSet.has(h.id)).map((h) => h.id)
+        ? (await denseRank(ctx, q, n + exact.length, opts.budget)).filter((h) => !exactSet.has(h.id)).map((h) => h.id)
         : [];
 
     const lexicalSet = new Set(lexical);

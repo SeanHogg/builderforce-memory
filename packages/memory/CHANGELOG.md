@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed — the knowledge index does not hold its host's thread, and searches up to 200,000 cards exactly (Builderforce OWN-G042)
+
+- `compact(budget?)` and `search(q, { budget })` take a `CooperativeBudget` and pause by it inside their long loops: converting and coding the vectors, building and pruning the graph, building the lexical terms, scanning the codes. The bytes, the digest and the hits are the same as without a budget. A search that pauses drops a card removed meanwhile.
+- New `loadKnowledgeIndexCooperative(bytes, embedder, budget)` in `./knowledge` and `./retrieval`, and `digestCooperative(budget)` and `serializeCooperative(budget)` on the shipped index: the same outcome as their synchronous forms, in pauses. The two reads reject when the index changes between two pauses.
+- `DEFAULT_INDEX_PARAMS.exactBelow` is 200,000 (was 20,000). At 2,560 dims a graph cost about 34 ms per card to build in one block, and an exact int8 scan about 12 µs per card, so a graph pays for itself only after thousands of searches between two compactions.
+- An index stored with `exactBelow` 20,000 (the earlier default) takes 200,000 at its next `compact()`. Any other value is the caller's own and stays.
+- Compaction holds one copy of the vectors instead of the raw and the unit ones, and drops each as it is coded.
+- The int8 dot product is unrolled; its results are the same integers.
+- `similarPairs` over 20,000 cards or more uses more blocks (and a budget of 8 candidates per card), so the pairs come from the whole index instead of its first blocks. Below 20,000 nothing changes.
+- No serialization change: `exactBelow` was already in the file, version 2. An older package reads a new file and follows the value stored in it. The digest covers the params, so an index has another digest once it takes the new value.
+- Tests: `tests/knowledge-index.cooperative.test.ts`, `tests/knowledge-index.exact.test.ts`.
+
 ### Added — `EmbedderDeclaration.acceptedRevisions`: the embedding revisions a link's engine may report
 
 - Optional `acceptedRevisions?: readonly string[]`, oldest first. Absent means only `revision`. Bonsai's link declares `['r1', 'r2']`.

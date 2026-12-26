@@ -7,6 +7,7 @@
  * `bm25LengthNorm`, `bm25TermScore`) — the formula is not restated here.
  */
 
+import type { CooperativeBudget } from '../../knowledge/cooperative.js';
 import { bm25Idf, bm25LengthNorm, bm25TermScore } from '../bm25.js';
 import { compareHits } from '../order.js';
 import { codeTokenize } from './tokenize.js';
@@ -56,6 +57,15 @@ export class LexicalIndex {
         for (const [id, text] of this._pending) {
             this._add(id, text);
             this._pending.delete(id);
+        }
+    }
+
+    /** Builds what {@link search} would otherwise build in one block, pausing between two documents when the budget is due. */
+    async build(budget: CooperativeBudget): Promise<void> {
+        for (const [id, text] of this._pending) {
+            this._add(id, text);
+            this._pending.delete(id);
+            if (budget.due()) await budget.pause();
         }
     }
 

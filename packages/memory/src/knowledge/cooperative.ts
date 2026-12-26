@@ -63,6 +63,26 @@ export interface CooperativeBudget {
     pause(): Promise<void>;
 }
 
+/** Work written once as steps (a generator that yields between them), so one body serves a synchronous and a cooperative caller. */
+export type Steps<T> = Generator<void, T, void>;
+
+/** Every step in one go. */
+export function runSteps<T>(steps: Steps<T>): T {
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+}
+
+/** Every step, pausing between two whenever `budget` is due. What the steps read must not change meanwhile. */
+export async function runStepsWithin<T>(steps: Steps<T>, budget: CooperativeBudget): Promise<T> {
+    let step = steps.next();
+    while (!step.done) {
+        if (budget.due()) await budget.pause();
+        step = steps.next();
+    }
+    return step.value;
+}
+
 /** A work budget: `if (budget.due()) await budget.pause();` inside a long loop. */
 export function cooperativeBudget(budgetMs = COOPERATIVE_BUDGET_MS): CooperativeBudget {
     let since = clock();

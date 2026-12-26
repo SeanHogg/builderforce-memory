@@ -210,6 +210,8 @@ export type ListingSkipReason_values =Expect<Equal<ListingSkipReason, 'invalid-p
 export type toCards_signature = Expect<Equal<typeof toCards, (g: KnowledgeGraph) => KnowledgeIndexDoc[]>>;
 export type toCardsCooperative_signature = Expect<Equal<typeof toCardsCooperative,
     (g: KnowledgeGraph, budget?: CooperativeBudget, signal?: AbortSignal) => Promise<KnowledgeIndexDoc[] | null>>>;
+// OWN-G042: the long loops take an optional budget; a host built against an earlier package may pass it (ignored there).
+export type KnowledgeIndex_compact = Expect<Equal<KnowledgeIndex['compact'], (budget?: CooperativeBudget) => Promise<void>>>;
 export type CooperativeBudget_shape = Expect<Equal<CooperativeBudget, { due(): boolean; pause(): Promise<void> }>>;
 
 /* ── DirectorySource: optional per-path hooks ──────────────────────────────────────────────────────────────── */

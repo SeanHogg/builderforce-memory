@@ -9,9 +9,10 @@
  *     graph walk's candidates, so the float rerank after it is unchanged.
  *   - {@link exactPairCandidates}: the node pairs `similarPairs` scores. All pairs
  *     while there are at most {@link EXACT_PAIR_BUDGET}; above that, deterministic
- *     sign-bit blocking (see the function), capped at the same budget.
+ *     sign-bit blocking (see the function), capped at that budget or eight pairs a node.
  */
 
+import type { CooperativeBudget } from '../../knowledge/cooperative.js';
 import { graphNode, type Compacted, type IndexState } from './state.js';
 import { dotInt8 } from './quantize.js';
 import { BinaryHeap } from '../dense/binaryHeap.js';
@@ -26,11 +27,15 @@ export const PAIR_BLOCK_BITS = 10;
 /** Within a bucket, each node is paired with at most this many following members (id order). */
 export const PAIR_BLOCK_WINDOW = 32;
 
-/** The best `n` live coded nodes by integer dot product with `qc`, in {@link before} order. */
-export function scanCodes(state: IndexState, c: Compacted, qc: Int8Array, n: number): GraphCandidate[] {
+/** Nodes scanned between two looks at the budget: 64 dot products take well under a millisecond, a clock read per node adds up. */
+const SCAN_SLICE = 64;
+
+/** The best `n` live coded nodes by integer dot product with `qc`, in {@link before} order, pausing when the budget is due. */
+export async function scanCodes(state: IndexState, c: Compacted, qc: Int8Array, n: number, budget?: CooperativeBudget): Promise<GraphCandidate[]> {
     if (n <= 0) return [];
     const top = new BinaryHeap<GraphCandidate>(worse);
     for (let node = 0; node < c.ids.length; node++) {
+        if (budget && node % SCAN_SLICE === 0 && budget.due()) await budget.pause();
         const code = c.codes[node];
         if (!code || graphNode(state, c.ids[node]!) !== node) continue;
         const cand = { node, score: dotInt8(qc, code) };
@@ -42,10 +47,23 @@ export function scanCodes(state: IndexState, c: Compacted, qc: Int8Array, n: num
     return bestFirst(top);
 }
 
-/** The dimensions table `t` reads its sign bits from, spread evenly across `dims`. */
-function blockDims(t: number, dims: number): number[] {
-    const stride = Math.max(1, Math.floor(dims / (PAIR_BLOCK_TABLES * PAIR_BLOCK_BITS)));
-    return Array.from({ length: PAIR_BLOCK_BITS }, (_, j) => ((t * PAIR_BLOCK_BITS + j) * stride) % dims);
+/** From this many nodes on, blocking grows with them ({@link blocking}); below it nothing changed since 2026.10.30. */
+export const PAIR_BLOCK_GROWS_FROM = 20_000;
+
+/**
+ * The sign bits per table and the pair budget for `n` nodes. At {@link PAIR_BLOCK_GROWS_FROM} nodes the first table alone
+ * spends {@link EXACT_PAIR_BUDGET}, so the later buckets and tables would never be looked at: from there on the buckets
+ * stay at about four nodes and the budget at eight pairs a node.
+ */
+function blocking(n: number): { bits: number; budget: number } {
+    if (n < PAIR_BLOCK_GROWS_FROM) return { bits: PAIR_BLOCK_BITS, budget: EXACT_PAIR_BUDGET };
+    return { bits: Math.ceil(Math.log2(n / 4)), budget: Math.max(EXACT_PAIR_BUDGET, n * 8) };
+}
+
+/** The dimensions table `t` reads its `bits` sign bits from, spread evenly across `dims`. */
+function blockDims(t: number, dims: number, bits: number): number[] {
+    const stride = Math.max(1, Math.floor(dims / (PAIR_BLOCK_TABLES * bits)));
+    return Array.from({ length: bits }, (_, j) => ((t * bits + j) * stride) % dims);
 }
 
 /**
@@ -58,7 +76,7 @@ function blockDims(t: number, dims: number): number[] {
  * Inside a bucket a node is paired with its next {@link PAIR_BLOCK_WINDOW} members.
  * Tables run in order, buckets in key order, members in node order, and generation
  * stops at the budget — so the candidates are a pure function of the codes, and the
- * cost is at most `EXACT_PAIR_BUDGET` cosine evaluations whatever the size.
+ * cost is at most `EXACT_PAIR_BUDGET` cosine evaluations, or eight a node where that is more ({@link blocking}).
  */
 export function exactPairCandidates(
     codes: ReadonlyArray<Int8Array | undefined>,
@@ -72,9 +90,10 @@ export function exactPairCandidates(
         return out;
     }
     if (dims <= 0) return out;
+    const { bits: width, budget } = blocking(n);
     const seen = new Set<number>();
     for (let t = 0; t < PAIR_BLOCK_TABLES; t++) {
-        const bits = blockDims(t, dims);
+        const bits = blockDims(t, dims, width);
         const buckets = new Map<number, number[]>();
         for (const node of nodes) {
             const code = codes[node]!;
@@ -93,7 +112,7 @@ export function exactPairCandidates(
                     if (seen.has(pairKey)) continue;
                     seen.add(pairKey);
                     out.push([members[i]!, members[j]!]);
-                    if (out.length >= EXACT_PAIR_BUDGET) return out;
+                    if (out.length >= budget) return out;
                 }
             }
         }

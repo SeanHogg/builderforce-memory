@@ -9,8 +9,9 @@
  * a stale vector.
  */
 
+import type { CooperativeBudget } from '../../knowledge/cooperative.js';
 import type { EmbedderPort } from './types.js';
-import { toUnit } from './quantize.js';
+import { toUnit, unitView } from './quantize.js';
 
 /** Default number of vectors held. */
 export const EMBEDDING_CACHE_MAX = 8192;
@@ -30,31 +31,37 @@ export class EmbeddingCache {
         private readonly _max: number = EMBEDDING_CACHE_MAX,
     ) {}
 
-    /** Unit vectors for `items`, in order. Misses are embedded in batches of {@link EMBED_BATCH}. */
-    async vectors(items: readonly Embeddable[]): Promise<Float32Array[]> {
+    /**
+     * Unit vectors for `items`, in order. Misses are embedded in batches of {@link EMBED_BATCH}, and every batch is asked for
+     * before a short answer is refused: a host that only collects an index's texts relies on it.
+     *
+     * `bulk`: many vectors that are only read (a compaction). It pauses by the budget, and a vector that is already unit is
+     * the embedder's own array instead of a copy, so an embedder that keeps its vectors does not double their memory.
+     */
+    async vectors(items: readonly Embeddable[], bulk?: { budget?: CooperativeBudget }): Promise<Float32Array[]> {
+        const unit = bulk ? unitView : toUnit;
         const out: Array<Float32Array | undefined> = items.map((it) => this._touch(it.hash));
         const missing: number[] = [];
-        const seen = new Map<string, number>();
+        const seen = new Set<string>();
         items.forEach((it, i) => {
             if (out[i] || seen.has(it.hash)) return;
-            seen.set(it.hash, missing.length);
+            seen.add(it.hash);
             missing.push(i);
         });
-        if (missing.length > 0) {
-            const raw: Float32Array[] = [];
-            for (let start = 0; start < missing.length; start += EMBED_BATCH) {
-                const batch = missing.slice(start, start + EMBED_BATCH).map((i) => items[i]!.text);
-                raw.push(...(await this._embedder.embed(batch)));
+        if (missing.length === 0) return out as Float32Array[];
+        const fresh = new Map<string, Float32Array>();
+        for (let start = 0; start < missing.length; start += EMBED_BATCH) {
+            const batch = missing.slice(start, start + EMBED_BATCH).map((i) => items[i]!);
+            const raw = await this._embedder.embed(batch.map((it) => it.text));
+            for (let j = 0; j < Math.min(raw.length, batch.length); j++) {
+                fresh.set(batch[j]!.hash, unit(raw[j]!));
+                if (bulk?.budget?.due()) await bulk.budget.pause();
             }
-            missing.forEach((i, j) => {
-                const vec = raw[j];
-                if (!vec) throw new Error('knowledge-index: embedder returned fewer vectors than texts');
-                this._put(items[i]!.hash, toUnit(vec));
-            });
-            items.forEach((it, i) => {
-                if (!out[i]) out[i] = this._touch(it.hash) ?? toUnit(raw[seen.get(it.hash)!]!);
-            });
         }
+        if (fresh.size < missing.length) throw new Error('knowledge-index: embedder returned fewer vectors than texts');
+        items.forEach((it, i) => { out[i] ??= fresh.get(it.hash); });
+        // The last ones stay warm, as many as the cache holds.
+        for (const [hash, vec] of fresh) this._put(hash, vec);
         return out as Float32Array[];
     }
 

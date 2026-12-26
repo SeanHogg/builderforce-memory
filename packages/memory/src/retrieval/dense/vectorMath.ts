@@ -11,15 +11,22 @@ export interface UnitOptions {
      * embeddings is not amplified by a renormalisation.
      */
     tolerance?: number;
+    /**
+     * Hand back `v` itself when it is a Float32Array that needs no normalising. For a caller that only reads the vector and
+     * holds many of them: a second copy of 80,000 vectors 2,560 wide is 819 MB.
+     */
+    share?: boolean;
 }
 
-/** A unit-norm Float32 copy of `v`. A zero vector stays zero. */
+/** A unit-norm Float32 copy of `v` (or `v` itself, {@link UnitOptions.share}). A zero vector stays zero. */
 export function toUnit(v: ArrayLike<number>, options?: UnitOptions): Float32Array {
     const tolerance = options?.tolerance ?? 0;
     let sum = 0;
     for (let i = 0; i < v.length; i++) sum += v[i]! * v[i]!;
+    const isUnit = sum === 0 || Math.abs(sum - 1) <= tolerance;
+    if (isUnit && options?.share && v instanceof Float32Array) return v;
     const out = Float32Array.from(v);
-    if (sum === 0 || Math.abs(sum - 1) <= tolerance) return out;
+    if (isUnit) return out;
     const norm = Math.sqrt(sum);
     for (let i = 0; i < out.length; i++) out[i] = out[i]! / norm;
     return out;

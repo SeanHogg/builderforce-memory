@@ -17,6 +17,7 @@
  * structures (key map, BM25 postings) and gives back the same digest.
  */
 
+import { runSteps, type Steps } from '../../knowledge/cooperative.js';
 import { compareIds } from '../order.js';
 import type { IndexParams } from './types.js';
 import { createState, indexKeys, type Compacted, type DocEntry, type IndexState } from './state.js';
@@ -26,10 +27,11 @@ import { writeGraph, writeParams } from './digest.js';
 
 const MAGIC = [0x42, 0x46, 0x4b, 0x49]; // "BFKI"
 export const SERIALIZE_VERSION = 2;
-/** The oldest version `deserializeState` still reads. */
+/** The oldest version {@link deserializeSteps} still reads. */
 const MIN_READ_VERSION = 1;
 
-export function serializeState(state: IndexState): Uint8Array {
+/** The bytes of `state`, a step per card and per node. */
+export function* serializeSteps(state: IndexState): Steps<Uint8Array> {
     const w = new ByteWriter();
     w.raw(Uint8Array.from(MAGIC)).u32(SERIALIZE_VERSION);
     w.str(state.fingerprint).u32(state.dims).f64(state.scale);
@@ -43,6 +45,7 @@ export function serializeState(state: IndexState): Uint8Array {
         for (const key of doc.keys) w.str(key);
         w.u8(doc.vec ? 1 : 0);
         if (doc.vec) w.f32s(doc.vec);
+        yield;
     }
 
     const c = state.compacted;
@@ -50,10 +53,16 @@ export function serializeState(state: IndexState): Uint8Array {
     if (c) {
         w.u8(c.mode === 'exact' ? 1 : 0);
         w.u32(c.ids.length);
-        for (let i = 0; i < c.ids.length; i++) w.str(c.ids[i]!).str(c.hashes[i]!);
+        for (let i = 0; i < c.ids.length; i++) {
+            w.str(c.ids[i]!).str(c.hashes[i]!);
+            yield;
+        }
         w.bytes(c.hubs);
         w.bytes(Uint8Array.from(c.codes, (code) => (code ? 1 : 0)));
-        for (const code of c.codes) if (code) w.bytes(code);
+        for (const code of c.codes) {
+            if (code) w.bytes(code);
+            yield;
+        }
         writeGraph(w, c.graph);
     }
     return w.finish();
@@ -73,7 +82,11 @@ function readParams(r: ByteReader, version: number): IndexParams {
     };
 }
 
-export function deserializeState(bytes: Uint8Array): IndexState {
+/** The state in `bytes`, in one go. */
+export const deserializeState = (bytes: Uint8Array): IndexState => runSteps(deserializeSteps(bytes));
+
+/** The state in `bytes`, a step per card and per node. */
+export function* deserializeSteps(bytes: Uint8Array): Steps<IndexState> {
     const r = new ByteReader(bytes);
     const magic = r.raw(4);
     if (MAGIC.some((b, i) => magic[i] !== b)) throw new Error('knowledge-index: not a serialized index');
@@ -95,6 +108,7 @@ export function deserializeState(bytes: Uint8Array): IndexState {
         state.docs.set(doc.id, doc);
         indexKeys(state, doc, true);
         state.lexical.set(doc.id, doc.text);
+        yield;
     }
 
     if (r.u8() === 1) {
@@ -105,14 +119,16 @@ export function deserializeState(bytes: Uint8Array): IndexState {
         for (let i = 0; i < n; i++) {
             ids.push(r.str());
             hashes.push(r.str());
+            yield;
         }
         const hubs = r.bytes();
         const present = r.bytes();
-        const codes: Compacted['codes'] = Array.from(present, (p) => {
-            if (p !== 1) return undefined;
-            const raw = r.bytes();
-            return new Int8Array(raw.buffer, raw.byteOffset, raw.byteLength);
-        });
+        const codes: Compacted['codes'] = [];
+        for (const p of present) {
+            const raw = p === 1 ? r.bytes() : undefined;
+            codes.push(raw && new Int8Array(raw.buffer, raw.byteOffset, raw.byteLength));
+            yield;
+        }
         const entry = r.i32();
         const layerCount = r.u32();
         const layers: CsrLayer[] = [];

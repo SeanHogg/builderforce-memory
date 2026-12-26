@@ -10,6 +10,7 @@
  * only the nodes that reach it, listed ascending in `nodes`.
  */
 
+import type { CooperativeBudget } from '../../knowledge/cooperative.js';
 import { HnswIndex } from '../hnsw.js';
 import type { IndexParams } from './types.js';
 import { pruneBaseLayer } from './prune.js';
@@ -71,24 +72,28 @@ export function neighboursOf(layer: CsrLayer, node: number): Uint32Array {
  * Builds the pruned CSR graph over `codes`, whose order is the id order of `ids`
  * (already sorted and unique). Distances are cosine over the int8 codes, which is
  * exact integer arithmetic plus correctly-rounded sqrt/division — so the same codes
- * give the same graph on every platform.
+ * give the same graph on every platform. With a budget it pauses between two nodes.
  */
-export function buildGraph(
+export async function buildGraph(
     ids: readonly string[],
     codes: readonly Int8Array[],
     params: IndexParams,
-): { graph: CsrGraph; hubs: Uint8Array } {
+    budget?: CooperativeBudget,
+): Promise<{ graph: CsrGraph; hubs: Uint8Array }> {
     if (ids.length === 0) return { graph: EMPTY_GRAPH, hubs: new Uint8Array(0) };
-    const hnsw = HnswIndex.canonicalBuild(
-        ids.map((id, i) => ({ id, vector: codes[i]! })),
-        { M: params.m, efConstruction: params.efConstruction, efSearch: params.efSearch },
-    );
+    // Inserted in id order, which is the canonical build (`HnswIndex.canonicalBuild`).
+    const hnsw = new HnswIndex({ M: params.m, efConstruction: params.efConstruction, efSearch: params.efSearch });
+    for (let i = 0; i < ids.length; i++) {
+        hnsw.add(ids[i]!, codes[i]!);
+        if (budget?.due()) await budget.pause();
+    }
     const view = hnsw.graph();
-    const { rows, hubs } = pruneBaseLayer(
+    const { rows, hubs } = await pruneBaseLayer(
         view.neighbours.map((layers) => layers[0] ?? []),
         params.m,
         params.hubShare,
         (a, b) => cosineInt8(codes[a]!, codes[b]!),
+        budget,
     );
     const layers: CsrLayer[] = [toCsrLayer(rows)];
     for (let l = 1; l <= view.maxLayer; l++) {
