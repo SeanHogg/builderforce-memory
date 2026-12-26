@@ -1,5 +1,11 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.114
+
+- Bonsai remains the default. Native hosts accept `r4`, browser hosts accept `r4-web`, and both retain `r1` and `r2` compatibility. Re-embed text into a separate index for each new revision. Keep existing indexes readable while rebuilding and preserve their original fingerprints.
+- `embedderChainFor(surface)` selects the appropriate history. For an explicit link use `embedderForHost(link, 'native' | 'web')` before checking `acceptedRevisions`. Qwen3-Embedding keeps its separate `r3` and `r3-web` recipes.
+- `./knowledge` and `./retrieval` export `engineEmbeddingRevision` for support records and `checkRecipe` for answers. Pass the reported revision to `declaredEmbedderFingerprint` after validation.
+
 ## 2026.10.113
 
 - The new `knowledgeIndexHeader` export in `./knowledge` and `./retrieval` checks the stored embedding model and width without loading the cards.

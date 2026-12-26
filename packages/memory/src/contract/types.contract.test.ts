@@ -58,6 +58,7 @@ import type { FileStat, GitHints, HashCache, StatDelta, StatRow, StatSet, isRacy
 import type { elidedResultStub,elideRunResults, RunElisionBudget, TranscriptMessage, windowed } from '../working/index.js';
 import type {
     DenseRanking, EmbedderDeclaration, EmbedderPort, EmbedderSurface, HostedEmbedderProvider, EmbeddingFingerprint, EmbeddingPooling, FingerprintStatus,
+    acceptedRevisions, checkRecipe, embedderForHost, engineEmbeddingRevision, EmbedRecipe,
     declaredEmbedderFingerprint, fingerprintStatus, formatEmbeddingFingerprint, isFingerprintCurrent, parseEmbeddingFingerprint,
 } from '../retrieval/knowledge-index/index.js';
 import type {
@@ -611,6 +612,16 @@ export type HostedEmbedderProvider_values = Expect<Equal<HostedEmbedderProvider,
 export type EmbedderSurface_values =Expect<Equal<EmbedderSurface, 'vscode' | 'agent-runtime' | 'browser' | 'api'>>;
 export type EmbedderDeclaration_dimension_is_optional = Expect<Equal<IsOptional<EmbedderDeclaration, 'dimension'>, true>>;
 export type EmbedderDeclaration_acceptedRevisions = Expect<Equal<EmbedderDeclaration['acceptedRevisions'], readonly string[] | undefined>>;
+export type embedderForHost_signature = Expect<Equal<
+    typeof embedderForHost, (link: EmbedderDeclaration, host: 'native' | 'web') => EmbedderDeclaration
+>>;
+export type acceptedRevisions_signature = Expect<Equal<typeof acceptedRevisions, (link: EmbedderDeclaration) => readonly string[]>>;
+export type engineEmbeddingRevision_signature = Expect<Equal<
+    typeof engineEmbeddingRevision, (support: object | null | undefined, link: EmbedderDeclaration) => string | undefined
+>>;
+export type checkRecipe_signature = Expect<Equal<
+    typeof checkRecipe, (link: EmbedderDeclaration, got: EmbedRecipe, revision?: string) => void
+>>;
 export type declaredEmbedderFingerprint_signature = Expect<Equal<
     typeof declaredEmbedderFingerprint, (link: EmbedderDeclaration, dimension?: number | undefined, revision?: string) => string
 >>;

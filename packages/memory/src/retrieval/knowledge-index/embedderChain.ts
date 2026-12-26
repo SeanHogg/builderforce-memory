@@ -22,6 +22,7 @@
  */
 
 import { formatEmbeddingFingerprint, type EmbeddingPooling } from './fingerprint.js';
+import { acceptedRevisions } from './embeddingRecipe.js';
 import type { DenseRanking } from './types.js';
 
 /** Where an embedder runs. */
@@ -57,6 +58,8 @@ export interface EmbedderDeclaration {
     surfaces: readonly EmbedderSurface[];
 }
 
+const BONSAI_LEGACY = ['r1', 'r2'] as const;
+
 /**
  * Bonsai 4B. Recipe `r1`: the input's tokens, then the model's end-of-sequence token; the
  * hidden state of that LAST token after the output norm is the vector (the Qwen3-Embedding
@@ -64,7 +67,8 @@ export interface EmbedderDeclaration {
  * applied, which `r1` engines left out, so the two give different vectors for one text.
  *
  * `revision` stays `r1`: installed readers compare an engine's answer with it and refuse any
- * other. A reader that knows `acceptedRevisions` takes both.
+ * other. The new engine requires a rebuild. Native r4 and browser r4-web are
+ * separate successors of r2. Their vectors must never share an index.
  */
 const BONSAI: EmbedderDeclaration = {
     id: 'bonsai',
@@ -72,7 +76,7 @@ const BONSAI: EmbedderDeclaration = {
     vendor: 'bfi',
     model: 'bonsai-4b-q1_0',
     revision: 'r1',
-    acceptedRevisions: ['r1', 'r2'],
+    acceptedRevisions: [...BONSAI_LEGACY, 'r4'],
     pooling: 'last-token',
     normalised: true,
     surfaces: ['vscode', 'agent-runtime', 'browser'],
@@ -80,7 +84,7 @@ const BONSAI: EmbedderDeclaration = {
 
 /**
  * Qwen3-Embedding 0.6B, the official Q8_0 GGUF. The engine's `r3` recipe: last-token pooling, L2-normalised, 1,024 wide.
- * `r2` is what the engine runs on a file it does not know as this model, so it is never accepted here. A question is
+ * The generic recipe cannot identify this model. Only its per-model entry is accepted. A question is
  * embedded as it is, with no instruction before it. Native hosts only: the browser engine's vectors are not the same.
  */
 export const QWEN3_EMBEDDING: EmbedderDeclaration = {
@@ -178,9 +182,27 @@ export function hostedEmbedderLink(provider: HostedEmbedderProvider, model?: str
     };
 }
 
+/** Parallel histories. A browser revision never ranks above or below its native counterpart. */
+const HOST_RECIPES = [
+    { native: BONSAI, web: { revision: BONSAI.revision, acceptedRevisions: [...BONSAI_LEGACY, 'r4-web'] } },
+    { native: QWEN3_EMBEDDING, web: { revision: 'r3-web', acceptedRevisions: ['r3-web'] } },
+] as const;
+
+/** Select a declared model's recipe before checking support, naming stores or fingerprinting answers.
+ * Surface eligibility is unchanged. Requesting a recipe alone never enables a model on a new surface.
+ */
+export function embedderForHost(link: EmbedderDeclaration, host: 'native' | 'web'): EmbedderDeclaration {
+    const pair = HOST_RECIPES.find(({ native }) =>
+        link.engine === native.engine && link.vendor === native.vendor && link.model === native.model && link.id === native.id);
+    if (!pair || (host === 'native' && link === pair.native)) return link;
+    const recipe = pair[host];
+    return { ...link, revision: recipe.revision, acceptedRevisions: recipe.acceptedRevisions };
+}
+
 /** The links a surface runs, in chain order. */
 export function embedderChainFor(surface: EmbedderSurface): readonly EmbedderDeclaration[] {
-    return EMBEDDER_CHAIN.filter((link) => link.surfaces.includes(surface));
+    return EMBEDDER_CHAIN.filter((link) => link.surfaces.includes(surface))
+        .map((link) => embedderForHost(link, surface === 'browser' ? 'web' : 'native'));
 }
 
 /**
@@ -195,7 +217,7 @@ export function embedderChainFor(surface: EmbedderSurface): readonly EmbedderDec
 export function declaredEmbedderFingerprint(
     link: EmbedderDeclaration, dimension: number | undefined = link.dimension, revision: string = link.revision,
 ): string {
-    const accepted = link.acceptedRevisions ?? [link.revision];
+    const accepted = acceptedRevisions(link);
     if (!accepted.includes(revision)) throw new Error(`embedder ${link.id}: revision ${revision} is not accepted (${accepted.join(', ')})`);
     if (dimension === undefined) throw new Error(`embedder ${link.id}: no dimension declared or measured`);
     if (link.dimension !== undefined && dimension !== link.dimension) {

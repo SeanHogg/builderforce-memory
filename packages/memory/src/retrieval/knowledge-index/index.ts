@@ -338,8 +338,9 @@ export {
 } from './fingerprint.js';
 export type { EmbeddingFingerprint, EmbeddingPooling, FingerprintStatus } from './fingerprint.js';
 export {
-    EMBEDDER_CHAIN, HOSTED_EMBEDDER_PROVIDERS, QWEN3_EMBEDDING, declaredEmbedderFingerprint, embedderChainFor, hostedEmbedderLink, hostedEmbedderModel,
+    EMBEDDER_CHAIN, HOSTED_EMBEDDER_PROVIDERS, QWEN3_EMBEDDING, declaredEmbedderFingerprint, embedderChainFor, embedderForHost, hostedEmbedderLink, hostedEmbedderModel,
 } from './embedderChain.js';
+export { acceptedRevisions, checkRecipe, engineEmbeddingRevision, type EmbedRecipe } from './embeddingRecipe.js';
 export type { EmbedderDeclaration, EmbedderSurface, HostedEmbedderProvider } from './embedderChain.js';
 export { sha256, sha256Hex, Sha256 } from './sha256.js';
 export { EXPAND_HOP_DECAY } from './expand.js';
