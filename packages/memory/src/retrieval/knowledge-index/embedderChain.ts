@@ -13,11 +13,16 @@
  * model id. The model id `bonsai-4b-q1_0` is the local-inference catalog's row for the
  * model; a test in agent-tools holds the two together.
  *
+ * {@link QWEN3_EMBEDDING} is declared but in no chain yet. Making it the default is one edit: put it FIRST in
+ * {@link EMBEDDER_CHAIN} and keep Bonsai right after it. Hosts read the earlier default there: its index files are
+ * what theirs starts from, and its engine revisions are what an app still on it writes.
+ *
  * Bonsai's width is not declared: the engine reads it from the weights (the GGUF's
  * `embedding_length`) and the port reports what the engine returned.
  */
 
 import { formatEmbeddingFingerprint, type EmbeddingPooling } from './fingerprint.js';
+import type { DenseRanking } from './types.js';
 
 /** Where an embedder runs. */
 export type EmbedderSurface = 'vscode' | 'agent-runtime' | 'browser' | 'api';
@@ -29,6 +34,11 @@ export interface EmbedderDeclaration {
     engine: 'bfi' | 'workers-ai' | 'hosted-api';
     vendor: string;
     model: string;
+    /**
+     * The engine's own name for the model in its per-model recipes (`support().embeddingModels`). With it, only that entry
+     * says how the engine embeds this model. Absent ⇒ the engine's one general recipe (`support().embedding`).
+     */
+    engineKey?: string;
     /** The embed recipe's revision (text preparation + pooling). Bump it when either changes. */
     revision: string;
     /**
@@ -41,6 +51,8 @@ export interface EmbedderDeclaration {
     normalised: boolean;
     /** The fixed width, where a vendor states one. Absent ⇒ read from the loaded model. */
     dimension?: number;
+    /** How a search weighs this model's vectors against its text matches (`EmbedderPort.ranking`). Absent ⇒ the index's own. */
+    ranking?: DenseRanking;
     /** The surfaces that run this link. */
     surfaces: readonly EmbedderSurface[];
 }
@@ -66,6 +78,26 @@ const BONSAI: EmbedderDeclaration = {
     surfaces: ['vscode', 'agent-runtime', 'browser'],
 };
 
+/**
+ * Qwen3-Embedding 0.6B, the official Q8_0 GGUF. The engine's `r3` recipe: last-token pooling, L2-normalised, 1,024 wide.
+ * `r2` is what the engine runs on a file it does not know as this model, so it is never accepted here. A question is
+ * embedded as it is, with no instruction before it. Native hosts only: the browser engine's vectors are not the same.
+ */
+export const QWEN3_EMBEDDING: EmbedderDeclaration = {
+    id: 'qwen3-embedding',
+    engine: 'bfi',
+    vendor: 'bfi',
+    model: 'qwen3-embedding-0.6b-q8_0',
+    engineKey: 'qwen3-embedding-0.6b',
+    revision: 'r3',
+    acceptedRevisions: ['r3'],
+    pooling: 'last-token',
+    normalised: true,
+    dimension: 1024,
+    ranking: { rrfK: 10, vectorWeight: 3 },
+    surfaces: ['vscode', 'agent-runtime'],
+};
+
 /** The cloud failover for hosts that cannot load Bonsai: Workers AI bge-m3 (the account's free quota). */
 const CLOUD_FAILOVER: EmbedderDeclaration = {
     id: 'cloud-failover',
@@ -79,7 +111,7 @@ const CLOUD_FAILOVER: EmbedderDeclaration = {
     surfaces: ['api'],
 };
 
-/** The chain in order: the default first. */
+/** The chain in order: the default first, then the defaults before it (newest first), then the cloud failover. */
 export const EMBEDDER_CHAIN: readonly EmbedderDeclaration[] = [BONSAI, CLOUD_FAILOVER];
 
 /** The hosted embedding APIs a user may configure on a host (opt-in; never in {@link EMBEDDER_CHAIN}'s default order). */

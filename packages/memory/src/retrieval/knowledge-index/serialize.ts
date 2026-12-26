@@ -7,6 +7,8 @@
  *   docs (id order): id · text · hash · keys · optional pending float vector
  *   u8 compacted? → u8 mode (1 exact, 0 graph) · node ids · node hashes · hubs ·
  *                   code-present flags · codes · graph (empty in exact mode)
+ *   u8 1, only when the caller chose `EARLIER_EXACT_BELOW` itself. A file without it, and every reader from before it (which
+ *                   stops at the graph), takes that value for the default of its day
  *
  * Version 1 (2026.10.29) had no `exactBelow` and no mode byte; every v1 index was a
  * graph. It still loads: as graph mode, with `exactBelow` 0 so a later `compact()`
@@ -65,6 +67,7 @@ export function* serializeSteps(state: IndexState): Steps<Uint8Array> {
         }
         writeGraph(w, c.graph);
     }
+    if (state.keepsEarlierExactBelow) w.u8(1);
     return w.finish();
 }
 
@@ -85,9 +88,7 @@ function readParams(r: ByteReader, version: number): IndexParams {
 /** The state in `bytes`, in one go. */
 export const deserializeState = (bytes: Uint8Array): IndexState => runSteps(deserializeSteps(bytes));
 
-/** The state in `bytes`, a step per card and per node. */
-export function* deserializeSteps(bytes: Uint8Array): Steps<IndexState> {
-    const r = new ByteReader(bytes);
+function readHeader(r: ByteReader) {
     const magic = r.raw(4);
     if (MAGIC.some((b, i) => magic[i] !== b)) throw new Error('knowledge-index: not a serialized index');
     const version = r.u32();
@@ -95,6 +96,18 @@ export function* deserializeSteps(bytes: Uint8Array): Steps<IndexState> {
 
     const fingerprint = r.str();
     const dims = r.u32();
+    return { version, fingerprint, dims };
+}
+
+/** Read the embedding identity without decoding cards, vectors or the graph. */
+export function knowledgeIndexHeader(bytes: Uint8Array): { version: number; fingerprint: string; dims: number } {
+    return readHeader(new ByteReader(bytes));
+}
+
+/** The state in `bytes`, a step per card and per node. */
+export function* deserializeSteps(bytes: Uint8Array): Steps<IndexState> {
+    const r = new ByteReader(bytes);
+    const { version, fingerprint, dims } = readHeader(r);
     const scale = r.f64();
     const state = createState(readParams(r, version));
     Object.assign(state, { fingerprint, dims, scale });
@@ -106,6 +119,7 @@ export function* deserializeSteps(bytes: Uint8Array): Steps<IndexState> {
         for (let k = 0; k < keyCount; k++) doc.keys.push(r.str());
         if (r.u8() === 1) doc.vec = r.f32s();
         state.docs.set(doc.id, doc);
+        if (doc.vec) state.pending.add(doc);
         indexKeys(state, doc, true);
         state.lexical.set(doc.id, doc.text);
         yield;
@@ -148,5 +162,6 @@ export function* deserializeSteps(bytes: Uint8Array): Steps<IndexState> {
             nodeOf: new Map(ids.map((id, i) => [id, i])),
         };
     }
+    state.keepsEarlierExactBelow = !r.done() && r.u8() === 1;
     return state;
 }

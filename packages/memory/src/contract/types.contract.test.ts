@@ -57,7 +57,7 @@ import { canonicalDump, ExtractFailed, failuresOf, failureTotal, LocalSnapshotSt
 import type { FileStat, GitHints, HashCache, StatDelta, StatRow, StatSet, isRacy, msToNs, reusedHash } from '../knowledge/index.js';
 import type { elidedResultStub,elideRunResults, RunElisionBudget, TranscriptMessage, windowed } from '../working/index.js';
 import type {
-    EmbedderDeclaration, EmbedderPort, EmbedderSurface, HostedEmbedderProvider, EmbeddingFingerprint, EmbeddingPooling, FingerprintStatus,
+    DenseRanking, EmbedderDeclaration, EmbedderPort, EmbedderSurface, HostedEmbedderProvider, EmbeddingFingerprint, EmbeddingPooling, FingerprintStatus,
     declaredEmbedderFingerprint, fingerprintStatus, formatEmbeddingFingerprint, isFingerprintCurrent, parseEmbeddingFingerprint,
 } from '../retrieval/knowledge-index/index.js';
 import type {
@@ -615,6 +615,11 @@ export type declaredEmbedderFingerprint_signature = Expect<Equal<
     typeof declaredEmbedderFingerprint, (link: EmbedderDeclaration, dimension?: number | undefined, revision?: string) => string
 >>;
 export type EmbedderDeclaration_acceptedRevisions_is_optional = Expect<Equal<IsOptional<EmbedderDeclaration, 'acceptedRevisions'>, true>>;
+export type EmbedderDeclaration_engineKey = Expect<Equal<EmbedderDeclaration['engineKey'], string | undefined>>;
+export type EmbedderDeclaration_engineKey_is_optional = Expect<Equal<IsOptional<EmbedderDeclaration, 'engineKey'>, true>>;
+export type DenseRanking_shape = Expect<Equal<DenseRanking, { rrfK: number; vectorWeight: number }>>;
+export type EmbedderDeclaration_ranking_is_optional = Expect<Equal<IsOptional<EmbedderDeclaration, 'ranking'>, true>>;
+export type EmbedderPort_ranking_is_optional = Expect<Equal<IsOptional<EmbedderPort, 'ranking'>, true>>;
 
 /* ── .builderforce/ workspace manifest, upgrade and long-term memory (`./workspace`) ───────────────────────── */
 export type EntryKind_values = Expect<Equal<EntryKind, 'committed' | 'machine-local'>>;

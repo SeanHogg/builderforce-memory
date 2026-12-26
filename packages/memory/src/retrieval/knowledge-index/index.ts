@@ -12,13 +12,13 @@
  */
 
 import type { EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, IndexParams, IndexTier, KnowledgeIndex, KnowledgeIndexEntry, KnowledgeIndexJournal, SimilarPair } from './types.js';
-import { availableTiers, canonicalKeys, createState, denseReady, graphNode, indexKeys, type DocEntry, type IndexState } from './state.js';
+import { availableTiers, canonicalKeys, createState, denseReady, graphNode, indexKeys, moveTerms, type DocEntry, type IndexState } from './state.js';
 import { EmbeddingCache } from './embeddings.js';
 import { runSteps, runStepsWithin, type CooperativeBudget, type Steps } from '../../knowledge/cooperative.js';
 import { cascadeSearch, denseCandidates, type SearchContext, type SearchOptions } from './cascade.js';
 import { compactState } from './compact.js';
 import { expandHits } from './expand.js';
-import { similarPairs } from './pairs.js';
+import { similarPairSteps, type SimilarPairsOptions } from './pairs.js';
 import { digestSteps, hashDocText } from './digest.js';
 import { deserializeState, deserializeSteps, serializeSteps } from './serialize.js';
 
@@ -40,6 +40,17 @@ const JOURNALS = new WeakMap<KnowledgeIndexJournal, {
     prior: Map<string, JournaledDoc | undefined>;
 }>();
 const sameKeys = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((k, i) => k === b[i]);
+
+/** `steps`, with `check` before each one that may follow a pause: together with what it reads, since a change can still land between a pause's end and the step. */
+function* checkedSteps<T>(steps: Steps<T>, check: () => void): Steps<T> {
+    let step = steps.next();
+    while (!step.done) {
+        yield;
+        check();
+        step = steps.next();
+    }
+    return step.value;
+}
 
 class DeterministicKnowledgeIndex implements KnowledgeIndex {
     private readonly _cache: EmbeddingCache | undefined;
@@ -70,6 +81,7 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
                 indexKeys(s, prev, true);
                 continue;
             }
+            if (prev) s.pending.delete(prev);
             s.docs.set(entry.id, entry);
             indexKeys(s, entry, true);
             s.lexical.set(entry.id, entry.text);
@@ -80,7 +92,14 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
         // Only the cards that are live and not already coded in the graph need a vector.
         const toEmbed = changed.filter((e) => s.docs.get(e.id) === e && graphNode(s, e.id) < 0);
         const vecs = await this._cache.vectors(toEmbed);
-        toEmbed.forEach((e, i) => { e.vec = vecs[i]; });
+        toEmbed.forEach((e, i) => {
+            // A compaction during the wait may have coded the card: it waits for none then, and its vector would be stored.
+            const node = s.compacted?.nodeOf.get(e.id);
+            if (node === undefined || s.compacted!.hashes[node] !== e.hash) {
+                e.vec = vecs[i];
+                if (e.vec && s.docs.get(e.id) === e) s.pending.add(e);
+            }
+        });
         this._changes++;
     }
 
@@ -91,6 +110,7 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
             if (!doc) continue;
             indexKeys(s, doc, false);
             s.lexical.delete(id);
+            s.pending.delete(doc);
             s.docs.delete(id);
         }
         this._changed();
@@ -104,13 +124,20 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
         return expandHits(hits, graph, opts);
     }
 
-    similarPairs(opts: { minSimilarity: number; maxPairs: number; idPrefix?: string }): SimilarPair[] {
-        return similarPairs(this._state, opts);
+    similarPairs(opts: SimilarPairsOptions): SimilarPair[] {
+        return runSteps(similarPairSteps(this._state, opts));
     }
 
-    async compact(budget?: CooperativeBudget): Promise<void> {
-        await compactState(this._state, this._embedder, this._cache, budget);
-        this._changed();
+    similarPairsCooperative(opts: SimilarPairsOptions, budget: CooperativeBudget): Promise<SimilarPair[]> {
+        return this._unchanged(similarPairSteps(this._state, opts), budget);
+    }
+
+    takeTermsFrom(other: DeterministicKnowledgeIndexType): void {
+        if (other instanceof DeterministicKnowledgeIndex && other !== this) moveTerms(other._state, this._state);
+    }
+
+    compact(budget?: CooperativeBudget): Promise<void> {
+        return compactState(this._state, this._embedder, this._cache, () => this._changed(), budget);
     }
 
     private _changed(): void {
@@ -123,7 +150,12 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
     }
 
     async digestCooperative(budget: CooperativeBudget): Promise<string> {
-        return (this._digest ??= await this._unchanged(digestSteps(this._state), budget));
+        if (this._digest !== null) return this._digest;
+        const at = this._changes;
+        const digest = await this._unchanged(digestSteps(this._state), budget);
+        // A write may have landed since the last step: this is then the digest from before it, not one to keep.
+        if (this._changes === at) this._digest = digest;
+        return digest;
     }
 
     tiers(): IndexTier[] {
@@ -175,11 +207,13 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
             if (now) {
                 indexKeys(s, now, false);
                 s.lexical.delete(id);
+                s.pending.delete(now);
                 s.docs.delete(id);
             }
             if (was) {
                 was.doc.keys = [...was.keys];
                 s.docs.set(id, was.doc);
+                if (was.doc.vec) s.pending.add(was.doc);
                 indexKeys(s, was.doc, true);
                 s.lexical.set(id, was.doc.text);
             }
@@ -208,13 +242,9 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
     /** `steps` over the whole state within `budget`; refuses the outcome when the state changed during a pause. */
     private _unchanged<T>(steps: Steps<T>, budget: CooperativeBudget): Promise<T> {
         const at = this._changes;
-        return runStepsWithin(steps, {
-            due: () => budget.due(),
-            pause: async () => {
-                await budget.pause();
-                if (this._changes !== at) throw new Error('knowledge-index: the index changed while it was being read; keep writes out until the read ends');
-            },
-        });
+        return runStepsWithin(checkedSteps(steps, () => {
+            if (this._changes !== at) throw new Error('knowledge-index: the index changed while it was being read; keep writes out until the read ends');
+        }), budget);
     }
 
     /**
@@ -263,6 +293,15 @@ export type DeterministicKnowledgeIndexType = KnowledgeIndex & {
     digestCooperative(budget: CooperativeBudget): Promise<string>;
     /** `serialize()`, pausing by `budget`: the same bytes. Rejects when the index changes meanwhile. */
     serializeCooperative(budget: CooperativeBudget): Promise<Uint8Array>;
+    /** `similarPairs()`, pausing by `budget`: the same pairs. Rejects when the index changes meanwhile. */
+    similarPairsCooperative(opts: SimilarPairsOptions, budget: CooperativeBudget): Promise<SimilarPair[]>;
+    /**
+     * Moves the lexical terms `other` has built to this index, which is about to replace it: its next search does not build
+     * them again, and only one set is ever held. Any difference between their cards is allowed for. A search running on either
+     * keeps the terms it began with: one on `other` goes on over the cards of this index, less those `other` does not hold.
+     * `other` stays correct, but builds its terms again if it is searched after this.
+     */
+    takeTermsFrom(other: DeterministicKnowledgeIndexType): void;
 };
 
 export function createKnowledgeIndex(
@@ -284,9 +323,10 @@ export async function loadKnowledgeIndexCooperative(bytes: Uint8Array, embedder:
     return new DeterministicKnowledgeIndex(await runStepsWithin(deserializeSteps(bytes), budget), embedder);
 }
 
-export type { EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, IndexParams, IndexTier, KnowledgeIndex, KnowledgeIndexEntry, KnowledgeIndexJournal, SimilarPair } from './types.js';
+export type { DenseRanking, EmbedderPort, GraphNeighbours, IndexDoc, IndexHit, IndexMode, IndexParams, IndexTier, KnowledgeIndex, KnowledgeIndexEntry, KnowledgeIndexJournal, SimilarPair } from './types.js';
 /** The keys an index stores for a card's `keys` (folded, empties dropped, unique, sorted): what `KnowledgeIndex.entry` returns, for a host to compare against. */
 export { canonicalKeys as canonicalIndexKeys } from './state.js';
+export { knowledgeIndexHeader } from './serialize.js';
 export { EXACT_PAIR_BUDGET } from './scan.js';
 export { DEFAULT_INDEX_PARAMS } from './state.js';
 export { codeTokenize } from './tokenize.js';
@@ -298,7 +338,7 @@ export {
 } from './fingerprint.js';
 export type { EmbeddingFingerprint, EmbeddingPooling, FingerprintStatus } from './fingerprint.js';
 export {
-    EMBEDDER_CHAIN, HOSTED_EMBEDDER_PROVIDERS, declaredEmbedderFingerprint, embedderChainFor, hostedEmbedderLink, hostedEmbedderModel,
+    EMBEDDER_CHAIN, HOSTED_EMBEDDER_PROVIDERS, QWEN3_EMBEDDING, declaredEmbedderFingerprint, embedderChainFor, hostedEmbedderLink, hostedEmbedderModel,
 } from './embedderChain.js';
 export type { EmbedderDeclaration, EmbedderSurface, HostedEmbedderProvider } from './embedderChain.js';
 export { sha256, sha256Hex, Sha256 } from './sha256.js';

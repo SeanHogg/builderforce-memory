@@ -17,11 +17,25 @@ export interface IndexDoc {
     hash?: string;
 }
 
+/** How a search fuses the vector list with the lexical one (reciprocal rank fusion). */
+export interface DenseRanking {
+    /** The RRF constant, in place of `IndexParams.rrfK`. */
+    rrfK: number;
+    /** The vector list's weight; the lexical list's is 1. */
+    vectorWeight: number;
+}
+
 /** The embedder seam. Vectors from two fingerprints are never compared. */
 export interface EmbedderPort {
     /** model id + version + dims. */
     fingerprint: string;
     dims: number;
+    /** The model's own fusion values, used when its vectors take part in a search. Fixed per fingerprint. Absent ⇒ the index's `rrfK`, weight 1. */
+    ranking?: DenseRanking;
+    /**
+     * One vector per text, in order. They are the index's to keep: it holds a unit vector as it is, without a copy, so do not
+     * write to a returned array again or hand out a buffer that the next call fills.
+     */
     embed(texts: string[]): Promise<Float32Array[]>;
 }
 
@@ -55,10 +69,12 @@ export interface IndexParams {
      * Below this many cards, `compact()` builds no graph: the dense tier is an exact
      * integer scan over every int8 code (no construction cost, trivially deterministic).
      * At or above it, the HNSW graph is built. 0 always builds the graph. A u32
-     * (it is serialized and hashed as one). Default 200000: a graph costs tens of milliseconds of building per card
-     * against about 10 microseconds of scanning per card and query (2,560 dims), so it pays only after thousands of
-     * queries per compaction, at any size. The threshold bounds the latency of one scan. An index stored with the
-     * earlier default (20000) takes this one at its next compaction.
+     * (it is serialized and hashed as one). Default 200000: at 2,560 dims a graph costs tens of milliseconds of
+     * building per card against about 12 microseconds of scanning per card and query, so it pays only after thousands of
+     * queries per compaction. The threshold bounds the latency of one scan. Measured: the graph's build and search up to
+     * 5,000 cards, the scan up to 80,000 (about 1 s). Every figure for a graph above 5,000 cards, and for a scan above
+     * 80,000, is a projection of these. A search without a `budget` runs the scan in one block. An index stored with the
+     * earlier default (20000) takes this one at its next compaction; one created with 20000 by this version or later keeps it.
      */
     exactBelow: number;
 }
@@ -98,8 +114,8 @@ export interface KnowledgeIndex {
     similarPairs(opts: { minSimilarity: number; maxPairs: number; idPrefix?: string }): SimilarPair[];
     /**
      * Canonical rebuild (ids sorted) — the same doc set + fingerprint ⇒ the same bytes. With a `budget` it pauses whenever that
-     * is due, so a large index does not hold the caller's thread; the bytes are the same. The caller keeps writes out until
-     * it resolves. A package from before 2026.10.113 ignores the budget.
+     * is due, so a large index does not hold the caller's thread; the bytes are the same. The caller keeps writes and
+     * other compactions out until it resolves. A package from before 2026.10.113 ignores the budget.
      */
     compact(budget?: CooperativeBudget): Promise<void>;
     /** sha-256 hex over the canonical state. */
