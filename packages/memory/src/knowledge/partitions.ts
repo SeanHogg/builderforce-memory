@@ -38,8 +38,9 @@ export function globToRegExp(glob: string): RegExp {
             } else re += '[^/]*';
         } else if (ch === '?') re += '[^/]';
         else if (ch === '{' && !noClosingBrace) {
-            const close = glob.indexOf('}', i);
-            if (close < 0) { noClosingBrace = true; re += '\\{'; continue; }
+            let close = i + 1;
+            while (close < glob.length && glob[close] !== '}') close++;
+            if (close === glob.length) { noClosingBrace = true; re += '\\{'; continue; }
             re += `(?:${glob.slice(i + 1, close).split(',').map(escapeRe).join('|')})`;
             i = close;
         } else re += escapeRe(ch);
@@ -100,10 +101,15 @@ export function loadPartitions(pack: KnowledgePack, override?: unknown): Partiti
         if (typeof r!['id'] !== 'string' || !r!['id']) fail(`partitions[${i}].id must be a non-empty string`);
         if (typeof r!['order'] !== 'number' || !Number.isFinite(r!['order'])) fail(`partitions[${i}].order must be a number`);
         const match = r!['match'];
-        if (!Array.isArray(match) || !match.every((g) => typeof g === 'string' && g)) {
+        if (!Array.isArray(match)) {
             fail(`partitions[${i}].match must be an array of globs`);
         }
-        return { id: r!['id'] as string, order: r!['order'] as number, match: [...(match as string[])] };
+        const globs: string[] = [];
+        for (const pattern of match as unknown[]) {
+            if (typeof pattern !== 'string' || !pattern) fail(`partitions[${i}].match must be an array of globs`);
+            globs.push(pattern as string);
+        }
+        return { id: r!['id'] as string, order: r!['order'] as number, match: globs };
     });
     const ids = new Set(partitions.map((p) => p.id));
     if (ids.size !== partitions.length) fail('partition ids must be unique');

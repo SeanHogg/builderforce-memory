@@ -20,10 +20,24 @@ import type {
     TombstoneRecord,
 } from './types.js';
 
-export async function deleteRows(tx: StorageTransaction, store: Exclude<StorageStoreName, 'meta'>, ids: readonly string[]): Promise<void> {
+type RowStore = Exclude<StorageStoreName, 'meta'>;
+
+// Custom transaction ports may serialize their own requests. Keep a single
+// operation in flight unless the adapter explicitly supports ordered batches.
+async function inOrder<T>(items: readonly T[], apply: (item: T) => Promise<void>): Promise<void> {
+    for (const item of items) await apply(item);
+}
+
+export async function deleteRows(tx: StorageTransaction, store: RowStore, ids: readonly string[]): Promise<void> {
     if (!ids.length) return;
     if (tx.deleteMany) return tx.deleteMany(store, ids);
-    for (const id of ids) await tx.delete(store, id);
+    await inOrder(ids, id => tx.delete(store, id));
+}
+
+export async function putRows(tx: StorageTransaction, store: RowStore, rows: readonly unknown[]): Promise<void> {
+    if (!rows.length) return;
+    if (tx.putMany) return tx.putMany(store, rows);
+    await inOrder(rows, row => tx.put(store, row));
 }
 
 export const COUNTERS_ID = 'counters';

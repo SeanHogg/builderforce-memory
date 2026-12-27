@@ -7,7 +7,7 @@
  * outstanding work instead of growing with every write ever made.
  */
 
-import { deleteRows } from './factMutations.js';
+import { deleteRows, putRows } from './factMutations.js';
 import type { StorageTransaction, FactStoragePort, JournalEntry, StoredFactRecord, TombstoneRecord } from './types.js';
 
 /** Journal entries not yet acknowledged by sync — the pending operation set. */
@@ -43,7 +43,5 @@ async function clearPending(tx: StorageTransaction, store: 'facts' | 'tombstones
     for (const row of rows) {
         if (row.pendingSync && acked.has(row.opId)) changed.push({ ...row, pendingSync: false });
     }
-    if (!changed.length) return;
-    if (tx.putMany) return tx.putMany(store, changed);
-    for (const row of changed) await tx.put(store, row);
+    await putRows(tx, store, changed);
 }

@@ -27,7 +27,7 @@ import { crossesSystems, placeInSystem } from './systems.js';
 import { computeFindings, computeFindingsWith } from './findings.js';
 import { pageRank } from './importance.js';
 import { applyCommunities } from './communities.js';
-import { applyCoChangeHidden } from './coChange.js';
+import { applyCoChangeHidden, visitChangePairs } from './coChange.js';
 import { loadPartitions, partitionOf, verdictOf } from './partitions.js';
 import { entityName } from './resolve.js';
 import { isSymbolEdgeKind } from './symbolEdges.js';
@@ -265,11 +265,7 @@ function applyLive(input: BuildGraphInput, g: GraphBuilder): NodeRef[] {
     }
     const run = [...new Set(input.live.runFiles ?? [])].sort(compareStr)
         .map((p) => srcRef(input.rootId, p)).filter((r) => g.nodes.has(r));
-    for (let i = 0; i < run.length; i++) {
-        for (let j = i + 1; j < run.length; j++) {
-            g.edge({ from: run[i]!, to: run[j]!, kind: 'co-changed', weight: 1, origin: 'agent' });
-        }
-    }
+    visitChangePairs(run, (from, to) => g.edge({ from, to, kind: 'co-changed', weight: 1, origin: 'agent' }));
     return changed;
 }
 

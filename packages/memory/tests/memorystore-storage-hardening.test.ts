@@ -68,6 +68,20 @@ describe('storage errors keep the public SSMError contract', () => {
 });
 
 describe('sync journal', () => {
+    it('merges repeated keys in source order within and across read batches', async () => {
+        const store = new MemoryStore({ dbName: dbName(), sync: true, contextId: 'merge' });
+        try {
+            const rows = Array.from({ length: 130 }, (_, i) => ({
+                key: 'same', content: String(i), timestamp: i === 1 ? 128 : i,
+            }));
+            await store.importAll(rows, 'merge');
+            expect((await store.pendingOps()).map(op => op.timestamp).sort((a, b) => a - b)).toEqual([0, 128, 129]);
+            expect(await store.recall('same')).toMatchObject({ content: '129' });
+        } finally {
+            store.close();
+        }
+    });
+
     it('preserves overwrite order, revisions and acknowledgements across batch boundaries', async () => {
         const store = new MemoryStore({ dbName: dbName(), sync: true, contextId: 'bulk' });
         try {

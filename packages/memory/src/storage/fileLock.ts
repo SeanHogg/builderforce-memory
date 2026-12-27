@@ -19,11 +19,35 @@ import { MemoryStorageError } from './types.js';
 
 /** The subset of node:fs the lock needs. */
 export interface LockFs {
-    openSync(path: string, flags: string): number;
-    writeFileSync(fd: number, data: string): void;
-    closeSync(fd: number): void;
-    readFileSync(path: string, encoding: 'utf8'): string;
-    unlinkSync(path: string): void;
+    openSync: (path: string, flags: string) => number;
+    writeFileSync: (fd: number, data: string) => void;
+    closeSync: (fd: number) => void;
+    readFileSync: (path: string, encoding: 'utf8') => string;
+    unlinkSync: (path: string) => void;
+}
+
+export interface LockHandle {
+    writeFile(data: string): Promise<void> | void;
+    close(): Promise<void> | void;
+}
+
+export interface LockIO {
+    open(path: string, flags: string): Promise<LockHandle> | LockHandle;
+    readFile(path: string, encoding: 'utf8'): Promise<string> | string;
+    unlink(path: string): Promise<void> | void;
+}
+
+/** Keep injected synchronous hosts compatible with the native promises API. */
+export function adaptLockFs(fs: LockFs) {
+    const open = fs.openSync.bind(fs);
+    return {
+        readFile: fs.readFileSync.bind(fs),
+        unlink: fs.unlinkSync.bind(fs),
+        open(path: string, flags: string) {
+            const fd = open(path, flags);
+            return { fd, writeFile: fs.writeFileSync.bind(fs, fd), close: fs.closeSync.bind(fs, fd) };
+        },
+    };
 }
 
 export interface FileLockOptions {
@@ -64,10 +88,10 @@ export function defaultIsAlive(pid: number): boolean {
     }
 }
 
-function readHolder(fs: LockFs, lockPath: string): number | undefined {
+async function readHolder(fs: LockIO, lockPath: string): Promise<number | undefined> {
     let text: string;
     try {
-        text = fs.readFileSync(lockPath, 'utf8');
+        text = await fs.readFile(lockPath, 'utf8');
     } catch (err) {
         // Released between our failed create and this read: retry the create.
         if (errorCode(err) === 'ENOENT') return undefined;
@@ -84,7 +108,10 @@ export class FileLock {
     private readonly _isAlive: (pid: number) => boolean;
     private readonly _sleep: (ms: number) => Promise<void>;
 
-    constructor(private readonly _fs: LockFs, readonly lockPath: string, opts: FileLockOptions = {}) {
+    private readonly _fs: LockIO;
+
+    constructor(fs: LockFs | LockIO, readonly lockPath: string, opts: FileLockOptions = {}) {
+        this._fs = 'openSync' in fs ? adaptLockFs(fs) : fs;
         this._timeoutMs = opts.timeoutMs ?? 10_000;
         this._retryMs = opts.retryMs ?? 20;
         this._pid = opts.pid ?? nodeProcess()?.pid ?? 0;
@@ -98,22 +125,28 @@ export class FileLock {
         try {
             return await fn();
         } finally {
-            this._release();
+            await this._release();
         }
     }
 
-    private _tryCreate(): boolean {
-        let fd: number;
+    private async _tryCreate(): Promise<boolean> {
+        let handle: LockHandle;
         try {
-            fd = this._fs.openSync(this.lockPath, 'wx');
+            handle = await this._fs.open(this.lockPath, 'wx');
         } catch (err) {
             if (errorCode(err) === 'EEXIST') return false;
             throw new MemoryStorageError('STORAGE_UNAVAILABLE', `Cannot create lock "${this.lockPath}": ${String(err)}`, err);
         }
         try {
-            this._fs.writeFileSync(fd, String(this._pid));
-        } finally {
-            this._fs.closeSync(fd);
+            try {
+                await handle.writeFile(String(this._pid));
+            } finally {
+                await handle.close();
+            }
+        } catch (err) {
+            // A failed PID write must not strand an unreadable lock.
+            await this._release();
+            throw err;
         }
         return true;
     }
@@ -122,10 +155,10 @@ export class FileLock {
         const deadline = Date.now() + this._timeoutMs;
         let holder: number | undefined;
         for (;;) {
-            if (this._tryCreate()) return;
-            holder = readHolder(this._fs, this.lockPath);
+            if (await this._tryCreate()) return;
+            holder = await readHolder(this._fs, this.lockPath);
             if (holder !== undefined && holder !== this._pid && !this._isAlive(holder)) {
-                this._reclaim(holder);
+                await this._reclaim(holder);
                 continue;
             }
             // A live holder, or a lock whose PID is not written yet: wait.
@@ -140,19 +173,19 @@ export class FileLock {
     }
 
     /** Removes a dead holder's lock — only if it still names that holder. */
-    private _reclaim(deadPid: number): void {
-        if (readHolder(this._fs, this.lockPath) !== deadPid) return;
+    private async _reclaim(deadPid: number): Promise<void> {
+        if (await readHolder(this._fs, this.lockPath) !== deadPid) return;
         try {
-            this._fs.unlinkSync(this.lockPath);
+            await this._fs.unlink(this.lockPath);
         } catch (err) {
             // Another waiter reclaimed it first; the next create decides.
             if (errorCode(err) !== 'ENOENT') throw err;
         }
     }
 
-    private _release(): void {
+    private async _release(): Promise<void> {
         try {
-            this._fs.unlinkSync(this.lockPath);
+            await this._fs.unlink(this.lockPath);
         } catch (err) {
             if (errorCode(err) !== 'ENOENT') {
                 throw new MemoryStorageError('STORAGE_UNAVAILABLE', `Cannot release lock "${this.lockPath}": ${String(err)}`, err);

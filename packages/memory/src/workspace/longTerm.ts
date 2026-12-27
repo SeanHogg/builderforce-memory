@@ -155,27 +155,38 @@ export function promoteToLongTerm(existing: readonly LongTermArea[], input: Prom
   return [...touched].sort().map((k) => areas.get(k)!);
 }
 
+// Settle each batch before propagating a failure so a retry never overlaps
+// writes from the previous attempt. Consume results in source order.
+async function eachFile<T>(paths: readonly string[], load: (path: string) => Promise<T>, consume?: (value: T) => void) {
+  const batchSize = 8;
+  for (let i = 0; i < paths.length; i += batchSize) {
+    const results = await Promise.allSettled(paths.slice(i, i + batchSize).map(load));
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason;
+      consume?.(result.value);
+    }
+  }
+}
+
 /** Every long-term area on disk, sorted by key. Files that are not long-term files are ignored. */
 export async function readLongTermAreas(fs: WorkspaceFs): Promise<LongTermArea[]> {
   const out: LongTermArea[] = [];
   const names = (await fs.list(MEMORY_LONG_TERM_DIR)).filter((n) => n.endsWith('.md')).sort();
-  // Bound outstanding reads and keep the filename order for equal area keys.
-  const batchSize = 8;
-  for (let i = 0; i < names.length; i += batchSize) {
-    const texts = await Promise.all(names.slice(i, i + batchSize).map((name) => fs.readText(`${MEMORY_LONG_TERM_DIR}/${name}`)));
-    for (const text of texts) {
-      const area = text === null ? null : parseLongTermArea(text);
-      if (area) out.push(area);
-    }
-  }
+  await eachFile(names, name => fs.readText(`${MEMORY_LONG_TERM_DIR}/${name}`), text => {
+    const area = text === null ? null : parseLongTermArea(text);
+    if (area) out.push(area);
+  });
   return out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
 /** Write each area to its file — only when the rendered text differs, so an unchanged area costs no write and no git diff. */
 export async function writeLongTermAreas(fs: WorkspaceFs, areas: readonly LongTermArea[]): Promise<void> {
-  for (const a of areas) {
-    const rel = `${MEMORY_LONG_TERM_DIR}/${longTermFileName(a.area)}`;
-    const text = renderLongTermArea(a);
+  // Only the final value for each normalized path survives. Keep at most
+  // eight rendered documents and their previous contents in flight.
+  const targets = new Map<string, LongTermArea>();
+  for (const area of areas) targets.set(`${MEMORY_LONG_TERM_DIR}/${longTermFileName(area.area)}`, area);
+  await eachFile([...targets.keys()], async rel => {
+    const text = renderLongTermArea(targets.get(rel)!);
     if ((await fs.readText(rel)) !== text) await fs.writeText(rel, text);
-  }
+  });
 }

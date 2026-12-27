@@ -619,9 +619,10 @@ export class EvermindLM {
     const rng = temperature > 0 ? new SeededRng((opts.seed ?? 1) >>> 0 || 1) : null;
     let state = this.stepDecode(this.newDecodeState(), prompt.length > 0 ? prompt : [0]).state;
     const produced: number[] = [];
+    const probabilities = rng ? new Float32Array(state.lastLogits!.length) : null;
     for (let n = 0; n < opts.maxNewTokens; n++) {
       const last = state.lastLogits!;
-      const next = rng ? sampleTemperature(last, temperature, rng) : argmax(last);
+      const next = rng ? sampleTemperature(last, temperature, rng, probabilities!) : argmax(last);
       produced.push(next);
       if (opts.stopToken !== undefined && next === opts.stopToken) break;
       state = this.stepDecode(state, [next]).state;
@@ -924,11 +925,13 @@ function argmax(v: Float32Array): number {
   return best;
 }
 
-function sampleTemperature(logits: Float32Array, temperature: number, rng: SeededRng): number {
+function sampleTemperature(logits: Float32Array, temperature: number, rng: SeededRng, probs: Float32Array): number {
   let max = -Infinity;
-  for (let i = 0; i < logits.length; i++) if (logits[i]! / temperature > max) max = logits[i]! / temperature;
+  for (let i = 0; i < logits.length; i++) {
+    const scaled = logits[i]! / temperature;
+    if (scaled > max) max = scaled;
+  }
   let sum = 0;
-  const probs = new Float32Array(logits.length);
   for (let i = 0; i < logits.length; i++) {
     probs[i] = Math.exp(logits[i]! / temperature - max);
     sum += probs[i]!;

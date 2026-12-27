@@ -57,19 +57,19 @@ export function tokenizerJson(tok: BPETokenizer): Record<string, unknown> {
   for (const [token, id] of tok.vocab) vocab[token] = id;
   const merges = [...tok.merges.keys()]; // already "a b" space-separated pairs
 
-  const added: { id: number; content: string }[] = [];
+  const added = new Map<number, string>();
   for (const content of [tok.unkToken, tok.bosToken, tok.eosToken, tok.padToken]) {
     const id = tok.vocab.get(content);
-    if (id !== undefined && !added.some((t) => t.id === id)) added.push({ id, content });
+    if (id !== undefined && !added.has(id)) added.set(id, content);
   }
 
   return {
     version: "1.0",
     truncation: null,
     padding: null,
-    added_tokens: added.map((t) => ({
-      id: t.id,
-      content: t.content,
+    added_tokens: Array.from(added, ([id, content]) => ({
+      id,
+      content,
       single_word: false,
       lstrip: false,
       rstrip: false,

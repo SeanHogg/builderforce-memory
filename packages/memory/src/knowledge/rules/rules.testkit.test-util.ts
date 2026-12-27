@@ -61,10 +61,16 @@ export const mutualImport = defineRule({
     id: 'mutual-import', version: 1, reads: ['structure'], scope: 'global',
     derive: ({ files }) => {
         const out: Finding[] = [];
+        const imports = new Map<string, Set<string>>();
+        for (const [path, file] of files) {
+            const targets = new Set<string>();
+            for (const edge of file.imports) if (edge.resolved !== undefined) targets.add(edge.resolved);
+            imports.set(path, targets);
+        }
         for (const [a, fa] of files) for (const i of fa.imports) {
             const b = i.resolved;
             if (b === undefined || compareStr(a, b) >= 0) continue;
-            if (files.get(b)?.imports.some((j) => j.resolved === a)) out.push(f('mutual-import', `${a}<->${b}`));
+            if (imports.get(b)?.has(a)) out.push(f('mutual-import', `${a}<->${b}`));
         }
         return out;
     },

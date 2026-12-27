@@ -50,25 +50,27 @@ export interface AssembledPassages<T> {
 export function assembleContext<T>(items: readonly T[], options: AssembleContextOptions<T>): AssembledPassages<T> {
     const estimate = options.estimateTokens ?? estimateTokens;
     const kept: T[] = [];
-    const parts: string[] = [];
+    // Compressed input cannot contain a newline, so matches cannot span
+    // the blank line separating two citations.
+    let text = '';
     let tokens = 0;
     let duplicatesRemoved = 0;
     let droppedForBudget = 0;
     for (const item of items) {
         const compressed = options.textOf(item).replace(/\s+/g, ' ').trim();
-        if (parts.some((p) => p.includes(compressed))) {
+        if (kept.length && text.includes(compressed)) {
             duplicatesRemoved++;
             continue;
         }
         const block = formatCitationBlock(kept.length + 1, options.headerOf(item), compressed);
-        const t = estimate(block) + (parts.length > 0 ? 1 : 0);
+        const t = estimate(block) + (kept.length > 0 ? 1 : 0);
         if (tokens + t > options.tokenBudget) {
             droppedForBudget++;
             continue;
         }
-        parts.push(block);
+        text += kept.length ? '\n\n' + block : block;
         kept.push(item);
         tokens += t;
     }
-    return { text: parts.join('\n\n'), tokens, kept, duplicatesRemoved, droppedForBudget };
+    return { text, tokens, kept, duplicatesRemoved, droppedForBudget };
 }

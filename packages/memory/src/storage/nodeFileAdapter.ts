@@ -29,7 +29,7 @@
  * bundle of this package never statically pulls in `node:fs`.
  */
 
-import { FileLock, type FileLockOptions } from './fileLock.js';
+import { adaptLockFs, FileLock, type FileLockOptions, type LockFs, type LockHandle, type LockIO } from './fileLock.js';
 import { FileTransaction, emptyDocument, type NodeFileDocument } from './fileTransaction.js';
 import {
     MemoryStorageError,
@@ -59,18 +59,38 @@ export interface NodeFileStorageAdapterOptions {
 }
 
 /** The subset of node:fs this adapter uses. */
-export interface NodeFs {
-    existsSync(path: string): boolean;
-    readFileSync(path: string, encoding: 'utf8'): string;
-    statSync(path: string): { mtimeMs: number; size: number };
-    mkdirSync(path: string, opts: { recursive: boolean }): void;
-    openSync(path: string, flags: string): number;
-    writeFileSync(fd: number, data: string): void;
-    fsyncSync(fd: number): void;
-    closeSync(fd: number): void;
-    renameSync(from: string, to: string): void;
-    unlinkSync(path: string): void;
-    copyFileSync(from: string, to: string): void;
+export interface NodeFs extends LockFs {
+    existsSync: (path: string) => boolean;
+    statSync: (path: string) => Stamp;
+    mkdirSync: (path: string, opts: { recursive: boolean }) => void;
+    fsyncSync: (fd: number) => void;
+    renameSync: (from: string, to: string) => void;
+    copyFileSync: (from: string, to: string) => void;
+}
+
+type Stamp = { mtimeMs: number; size: number };
+interface DocumentHandle extends LockHandle { sync(): Promise<void> | void }
+interface DocumentIO extends LockIO {
+    open(path: string, flags: string): Promise<DocumentHandle> | DocumentHandle;
+    stat(path: string): Promise<Stamp> | Stamp;
+    mkdir(path: string, opts: { recursive: boolean }): Promise<unknown> | void;
+    rename(from: string, to: string): Promise<void> | void;
+    copyFile(from: string, to: string): Promise<void> | void;
+}
+
+function adaptNodeFs(fs: NodeFs): DocumentIO {
+    const lock = adaptLockFs(fs);
+    return {
+        ...lock,
+        stat: fs.statSync.bind(fs),
+        mkdir: fs.mkdirSync.bind(fs),
+        rename: fs.renameSync.bind(fs),
+        copyFile: fs.copyFileSync.bind(fs),
+        open(path, flags) {
+            const handle = lock.open(path, flags);
+            return { ...handle, sync: fs.fsyncSync.bind(fs, handle.fd) };
+        },
+    };
 }
 
 export interface NodePath {
@@ -86,11 +106,11 @@ function dynamicImport(m: string): Promise<unknown> {
 export class NodeFileStorageAdapter implements FactStoragePort {
     readonly kind = 'node-file' as const;
 
-    private readonly _fs: NodeFs;
+    private readonly _fs: DocumentIO;
     private readonly _path: NodePath;
     private readonly _contextId: string;
     private _doc: NodeFileDocument;
-    private _stamp: { mtimeMs: number; size: number } | null = null;
+    private _stamp: Stamp | null = null;
     /** Transaction queue tail — all transacts serialize through this. */
     private _queue: Promise<unknown> = Promise.resolve();
     private _watchTimer: ReturnType<typeof setInterval> | null = null;
@@ -100,7 +120,7 @@ export class NodeFileStorageAdapter implements FactStoragePort {
 
     private constructor(
         private readonly _filePath: string,
-        fs: NodeFs,
+        fs: DocumentIO,
         path: NodePath,
         opts: NodeFileStorageAdapterOptions,
     ) {
@@ -109,18 +129,16 @@ export class NodeFileStorageAdapter implements FactStoragePort {
         this._contextId = opts.contextId ?? `node-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
         this._watchIntervalMs = opts.watchIntervalMs ?? 1000;
         this._lock = new FileLock(fs, `${_filePath}.lock`, opts.lock);
-        this._doc = this._loadFromDisk();
+        this._doc = emptyDocument();
     }
 
-    /**
-     * Opens (creating if necessary) the durable file at `filePath`. Async only
-     * because Node builtins load indirectly; the document itself is read
-     * synchronously before this resolves.
-     */
+    /** Resolve only after startup hydration and any crash recovery complete. */
     static async open(filePath: string, opts: NodeFileStorageAdapterOptions = {}): Promise<NodeFileStorageAdapter> {
-        const fs = (opts.fs ?? (await dynamicImport('node:fs'))) as NodeFs;
+        const fs = opts.fs ? adaptNodeFs(opts.fs) : await dynamicImport('node:fs/promises') as DocumentIO;
         const path = (opts.path ?? (await dynamicImport('node:path'))) as NodePath;
-        return new NodeFileStorageAdapter(filePath, fs, path, opts);
+        const adapter = new NodeFileStorageAdapter(filePath, fs, path, opts);
+        adapter._doc = await adapter._loadFromDisk();
+        return adapter;
     }
 
     /** Identity of this context, stamped onto change notes and opIds. */
@@ -142,32 +160,37 @@ export class NodeFileStorageAdapter implements FactStoragePort {
      * with the corrupt file preserved at `<file>.corrupt` for forensics rather
      * than silently starting empty.
      */
-    private _loadFromDisk(): NodeFileDocument {
+    private async _loadFromDisk(): Promise<NodeFileDocument> {
         const fs = this._fs;
         const dir = this._path.dirname(this._filePath);
-        if (dir) fs.mkdirSync(dir, { recursive: true });
+        if (dir) await fs.mkdir(dir, { recursive: true });
 
-        const parsed = this._readDocument(this._filePath);
+        const parsed = await this._readDocument(this._filePath);
         if (parsed) return parsed;
 
-        if (fs.existsSync(this._filePath)) {
-            const tmp = this._readDocument(`${this._filePath}.tmp`);
+        if (parsed === null) {
+            const tmp = await this._readDocument(`${this._filePath}.tmp`);
             if (tmp) return tmp;
             try {
-                fs.copyFileSync(this._filePath, `${this._filePath}.corrupt`);
-                fs.unlinkSync(this._filePath);
+                await fs.copyFile(this._filePath, `${this._filePath}.corrupt`);
+                await fs.unlink(this._filePath);
             } catch { /* best-effort forensics */ }
         }
         return emptyDocument();
     }
 
-    private _readDocument(path: string): NodeFileDocument | null {
+    private async _readDocument(path: string, stamp?: Stamp): Promise<NodeFileDocument | null | undefined> {
         const fs = this._fs;
         let raw: unknown;
         try {
-            raw = JSON.parse(fs.readFileSync(path, 'utf8'));
-        } catch {
-            return null;
+            // Stamp before reading. A concurrent rename then forces a refresh
+            // instead of attaching the new file's stamp to the old bytes.
+            stamp ??= await fs.stat(path);
+            const text = await fs.readFile(path, 'utf8');
+            try { raw = JSON.parse(text); } catch { return null; }
+        } catch (err) {
+            if ((err as { code?: string })?.code === 'ENOENT') return undefined;
+            throw err;
         }
         if (!raw || typeof raw !== 'object') return null;
         const doc = raw as Partial<NodeFileDocument>;
@@ -181,29 +204,25 @@ export class NodeFileStorageAdapter implements FactStoragePort {
                 ? doc.meta
                 : { key: 'counters', seq: 0, revision: 0, opSeq: 0 },
         };
-        try {
-            const st = fs.statSync(path);
-            this._stamp = { mtimeMs: st.mtimeMs, size: st.size };
-        } catch { /* stamp stays null; next write re-checks */ }
+        this._stamp = { mtimeMs: stamp.mtimeMs, size: stamp.size };
         return full;
     }
 
     /** Re-reads the document when another process rewrote the file. */
-    private _refreshIfChanged(): void {
+    private async _refreshIfChanged(): Promise<void> {
         const fs = this._fs;
         let st: { mtimeMs: number; size: number };
         try {
-            st = fs.statSync(this._filePath);
-        } catch {
-            // Distinguish deletion from a transient stat error only on the failure path.
-            if (this._stamp && !fs.existsSync(this._filePath)) {
+            st = await fs.stat(this._filePath);
+        } catch (err) {
+            if (this._stamp && (err as { code?: string })?.code === 'ENOENT') {
                 this._stamp = null;
                 this._doc = emptyDocument();
             }
             return;
         }
         if (this._stamp && st.mtimeMs === this._stamp.mtimeMs && st.size === this._stamp.size) return;
-        const doc = this._readDocument(this._filePath);
+        const doc = await this._readDocument(this._filePath, st);
         if (doc) this._doc = doc;
     }
 
@@ -212,20 +231,20 @@ export class NodeFileStorageAdapter implements FactStoragePort {
      * over the live file. A crash leaves the old file intact; the tmp file is
      * the recovery source on next boot.
      */
-    private _persist(): void {
+    private async _persist(): Promise<void> {
         const fs = this._fs;
         const text = JSON.stringify(this._doc);
         const tmp = `${this._filePath}.tmp`;
-        const fd = fs.openSync(tmp, 'w');
+        const handle = await fs.open(tmp, 'w');
         try {
-            fs.writeFileSync(fd, text);
-            fs.fsyncSync(fd);
+            await handle.writeFile(text);
+            await handle.sync();
         } finally {
-            fs.closeSync(fd);
+            await handle.close();
         }
-        fs.renameSync(tmp, this._filePath);
+        await fs.rename(tmp, this._filePath);
         try {
-            const st = fs.statSync(this._filePath);
+            const st = await fs.stat(this._filePath);
             this._stamp = { mtimeMs: st.mtimeMs, size: st.size };
         } catch { /* re-stamped on next change check */ }
     }
@@ -253,7 +272,7 @@ export class NodeFileStorageAdapter implements FactStoragePort {
     }
 
     private async _readWrite<T>(fn: (tx: StorageTransaction) => Promise<T> | T): Promise<T> {
-        this._refreshIfChanged();
+        await this._refreshIfChanged();
         const snapshot = JSON.stringify(this._doc);
         let result: T;
         try {
@@ -264,7 +283,7 @@ export class NodeFileStorageAdapter implements FactStoragePort {
             throw err;
         }
         try {
-            this._persist();
+            await this._persist();
         } catch (err) {
             // Roll back: the caller must not observe a committed-looking state
             // that never reached disk.
@@ -290,20 +309,23 @@ export class NodeFileStorageAdapter implements FactStoragePort {
         this._listeners.add(listener);
         if (this._watchIntervalMs > 0 && !this._watchTimer) {
             let lastRevision = this._doc.meta.revision;
-            const timer = setInterval(() => {
+            // Serialize refreshes with transactions and coalesce ticks while disk I/O is pending.
+            let polling = false;
+            const poll = async () => {
+                if (this._watchTimer !== timer) return;
                 const before = this._doc.meta.revision;
-                this._refreshIfChanged();
-                if (this._doc.meta.revision !== before && this._doc.meta.revision !== lastRevision) {
-                    lastRevision = this._doc.meta.revision;
-                    const note: ConsistencyNote = {
-                        kind: 'facts-changed',
-                        revision: this._doc.meta.revision,
-                        origin: 'foreign',
-                    };
-                    for (const l of this._listeners) l(note);
-                } else {
-                    lastRevision = this._doc.meta.revision;
+                await this._refreshIfChanged();
+                const revision = this._doc.meta.revision;
+                if (this._watchTimer === timer && revision !== before && revision !== lastRevision) {
+                    const note: ConsistencyNote = { kind: 'facts-changed', revision, origin: 'foreign' };
+                    for (const listener of this._listeners) listener(note);
                 }
+                lastRevision = revision;
+            };
+            const timer = setInterval(() => {
+                if (polling) return;
+                polling = true;
+                this._queue = this._queue.then(poll).catch(() => undefined).finally(() => { polling = false; });
             }, this._watchIntervalMs);
             const maybeUnref = timer as unknown as { unref?: () => void };
             if (typeof maybeUnref.unref === 'function') maybeUnref.unref();

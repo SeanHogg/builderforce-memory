@@ -11,7 +11,7 @@ import { base64ToBytes } from "../utils/base64.js";
 import { appendCrcTrailer, verifyCrcTrailer } from "../utils/crc32.js";
 
 /** Task ids: lowercase dotted segments, e.g. `run.local-success`. */
-export const ML_TASK_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/;
+export const ML_TASK_ID_RE = /^[a-z][a-z0-9-]*\.[a-z](?:[a-z0-9-]|\.[a-z])*$/;
 
 /**
  * One trained ML-catalog head carried in a model's manifest (`mlHeads`): small, so

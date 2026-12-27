@@ -25,12 +25,11 @@
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import nodeFs from "node:fs";
 import { HOSTS } from "../install/hosts.js";
 import { installMemoryServerWithSharedConfig, type HostSelector } from "../install/install.js";
-import { installClaudeCombo } from "../install/claude-hooks.js";
-import { installLocalRuntime } from "../install/local-runtime.js";
-import { MEMORY_FILE_ENV, resolveMemoryFile } from "../install/server-spec.js";
+import { installClaudeComboAsync } from "../install/claude-hooks.js";
+import { installLocalRuntimeAsync } from "../install/local-runtime.js";
+import { MEMORY_FILE_ENV, resolveMemoryFileAsync } from "../install/server-spec.js";
 
 // dist/bin/install.js → the package root's package.json (published layout).
 const { version } = createRequire(import.meta.url)("../../package.json") as { version: string };
@@ -75,13 +74,13 @@ const override = argValue("memory-file") ?? process.env[MEMORY_FILE_ENV];
 let memoryFile: string;
 let results;
 try {
-    memoryFile = override || resolveMemoryFile(process.env, undefined, {
+    memoryFile = override || await resolveMemoryFileAsync(process.env, undefined, {
         log: (line) => process.stderr.write(line + "\n"),
     });
     let localBin = argValue("local");
     if (!localBin && !hasFlag("npx")) {
         try {
-            const runtime = installLocalRuntime({ version, dir: argValue("runtime-dir") });
+            const runtime = await installLocalRuntimeAsync({ version, dir: argValue("runtime-dir") });
             localBin = runtime.bin;
             process.stdout.write(`✓ Local server runtime: ${runtime.dir}\n`);
         } catch (err) {
@@ -124,8 +123,7 @@ const claudeResult = results.find((r) => r.host === "claude-code");
 const claudePresent = claudeResult && claudeResult.status !== "unsupported" && claudeResult.status !== "error";
 if (claudePresent && !hasFlag("no-hooks")) {
     try {
-        const combo = installClaudeCombo({
-            fs: nodeFs,
+        const combo = await installClaudeComboAsync({
             claudeDir: path.join(os.homedir(), ".claude"),
             memoryFile: override || null,
         });

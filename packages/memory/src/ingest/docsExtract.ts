@@ -170,7 +170,13 @@ export function frontMatterOf(text: string): Record<string, string[]> {
         current = kv[1]!;
         const raw = kv[2]!.trim();
         const list = /^\[(.*)\]$/.exec(raw);
-        out[current] = list ? list[1]!.split(',').map(unquote).filter(Boolean) : raw ? [unquote(raw)] : [];
+        if (!list) { out[current] = raw ? [unquote(raw)] : []; continue; }
+        const values: string[] = [];
+        for (const part of list[1]!.split(',')) {
+            const value = unquote(part);
+            if (value) values.push(value);
+        }
+        out[current] = values;
     }
     return out;
 }

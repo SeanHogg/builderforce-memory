@@ -177,10 +177,20 @@ export async function trainExperience(
     // so a crash mid-write never leaves a truncated model. The ledger is written only
     // after the new model is on disk.
     const previousModel = `${modelFile}.prev`;
-    model.fs.copyFileSync(modelFile, previousModel);
-    const staged = `${modelFile}.next`;
-    model.fs.writeFileSync(staged, new Uint8Array(pkg.toBlob()));
-    model.fs.renameSync(staged, modelFile);
+    const fs = model.fs.promises ?? {
+        copyFile: model.fs.copyFileSync.bind(model.fs),
+        writeFile: model.fs.writeFileSync.bind(model.fs),
+        rename: model.fs.renameSync.bind(model.fs),
+    };
+    await fs.copyFile(modelFile, previousModel);
+    const staged = `${modelFile}.${Date.now()}-${Math.random().toString(36).slice(2)}.next`;
+    try {
+        await fs.writeFile(staged, new Uint8Array(pkg.toBlob()));
+        await fs.rename(staged, modelFile);
+    } catch (error) {
+        await model.fs.promises?.unlink(staged).catch(() => undefined);
+        throw error;
+    }
     await store.recordAdaptation({ index: experienceIndex(next), version: next, learned, passes, loss, at: Date.now() });
     return { status: "trained", learned: learned.length, passes, loss, version: next, previousModel, ...(curation ? { curation } : {}) };
 }

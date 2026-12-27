@@ -22,7 +22,6 @@ import type { Steps } from '../../knowledge/cooperative.js';
 import { BinaryHeap } from '../dense/binaryHeap.js';
 import type { SimilarPair } from './types.js';
 import { graphNode, type Compacted, type IndexState } from './state.js';
-import { neighboursOf } from './csr.js';
 import { cosineInt8, normInt8 } from './quantize.js';
 import { exactPairCandidateSteps } from './scan.js';
 
@@ -34,17 +33,23 @@ export interface SimilarPairsOptions {
 
 /** Graph mode: every edge on every layer between two usable nodes, once, as `[lo, hi]`. */
 function* graphPairCandidateSteps(c: Compacted, usable: (node: number) => boolean): Steps<Array<[number, number]>> {
-    const seen = new Set<string>();
+    const seen = new Set<number>();
     const out: Array<[number, number]> = [];
-    for (let a = 0; a < c.ids.length; a++) {
-        yield;
-        if (!usable(a)) continue;
-        for (const layer of c.graph.layers) {
-            for (const b of neighboursOf(layer, a)) {
+    // Walk the CSR rows directly. Sparse upper layers contain only a subset
+    // of nodes, so probing every node on each layer wastes binary searches.
+    const width = c.ids.length;
+    for (const layer of c.graph.layers) {
+        for (let row = 0; row + 1 < layer.offsets.length; row++) {
+            yield;
+            const a = layer.nodes?.[row] ?? row;
+            if (!usable(a)) continue;
+            const end = layer.offsets[row + 1]!;
+            for (let i = layer.offsets[row]!; i < end; i++) {
+                const b = layer.neighbours[i]!;
                 if (b === a || !usable(b)) continue;
                 const lo = Math.min(a, b);
                 const hi = Math.max(a, b);
-                const key = `${lo}:${hi}`;
+                const key = lo * width + hi;
                 if (seen.has(key)) continue;
                 seen.add(key);
                 out.push([lo, hi]);

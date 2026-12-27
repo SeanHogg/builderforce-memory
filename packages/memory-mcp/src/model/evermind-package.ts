@@ -35,6 +35,7 @@ export interface PackageEngine {
 }
 
 export type ModelFs = {
+    promises?: Pick<typeof import("node:fs/promises"), "readFile" | "writeFile" | "copyFile" | "rename" | "unlink">;
     readFileSync(path: string, enc: "utf8"): string;
     readFileSync(path: string): Uint8Array;
     writeFileSync(path: string, data: string | Uint8Array): void;

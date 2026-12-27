@@ -128,14 +128,19 @@ export function planRestore(records: RestoreRecord[], targets: RestoreTarget[]):
             }
         }
         const candidates = pointers.get(head.slice(0, MIN_POINTER_CHARS));
-        const hits = candidates?.filter((p) => head.startsWith(p.pointer)) ?? [];
-        if (hits.length === 1) {
-            const key = hits[0]!.key;
-            if (!matched.has(key)) matched.set(key, { key, content: r.content, via: "text" });
-            continue;
+        let first: string | undefined;
+        let multiple = false;
+        if (candidates) for (const candidate of candidates) {
+            if (!head.startsWith(candidate.pointer)) continue;
+            if (first === undefined) first = candidate.key;
+            else {
+                if (!multiple) ambiguous.add(first);
+                ambiguous.add(candidate.key);
+                multiple = true;
+            }
         }
-        if (hits.length > 1) for (const h of hits) ambiguous.add(h.key);
-        else unmatched++;
+        if (first === undefined) unmatched++;
+        else if (!multiple && !matched.has(first)) matched.set(first, { key: first, content: r.content, via: "text" });
     }
     // A key claimed unambiguously by key-match stays restored even if a text match was ambiguous.
     const matches = [...matched.values()];

@@ -17,6 +17,8 @@
  * bad rewrite (from any process) is never the only copy.
  */
 
+import { runAsync, runSync, step, type FileSteps } from "../fileSteps.js";
+
 export type SharedFileFs = {
     readFileSync(path: string, enc: "utf8"): string;
     writeFileSync(path: string, data: string): void;
@@ -76,6 +78,10 @@ export interface SharedJsonFileOptions {
     backups?: number;
 }
 
+type AsyncFiles = Pick<typeof import("node:fs/promises"), "readFile" | "writeFile" | "rename" | "unlink" | "copyFile"> & {
+    stat(path: string): Promise<{ mtimeMs: number; size: number }>;
+};
+
 export class SharedJsonFile {
     /** How the file looked when this process last wrote or absorbed it. */
     private stamp: FileStamp | null = null;
@@ -89,34 +95,42 @@ export class SharedJsonFile {
         this.backups = Math.max(0, Math.floor(opts.backups ?? DEFAULT_BACKUPS));
     }
 
-    /**
-     * The file's text when it changed since we last touched it — and on first use,
-     * which IS the boot hydration (one routine, so disk and memory never diverge by
-     * taking two paths). Null when unchanged, absent or unreadable.
-     */
     readIfChanged(): ChangedFile | null {
-        let st: { mtimeMs: number; size: number } | undefined;
+        return runSync(this.read(this.syncIO()));
+    }
+
+    readIfChangedAsync(fs: AsyncFiles): Promise<ChangedFile | null> {
+        return runAsync(this.read(fs));
+    }
+
+    private syncIO() {
+        const fs = this.fs;
+        const stat = fs.statSync.bind(fs);
+        return {
+            stat: (path: string) => stat(path, { throwIfNoEntry: false }),
+            readFile: fs.readFileSync.bind(fs),
+            writeFile: fs.writeFileSync.bind(fs),
+            rename: fs.renameSync?.bind(fs),
+            unlink: fs.unlinkSync?.bind(fs),
+            copyFile: fs.copyFileSync?.bind(fs),
+        };
+    }
+
+    private *read(io: AsyncFiles | ReturnType<SharedJsonFile["syncIO"]>): FileSteps<ChangedFile | null> {
         try {
-            st = this.fs.statSync(this.path, { throwIfNoEntry: false });
-            if (!st) return null;
+            const st = yield* step(io.stat(this.path));
+            if (!st || (this.stamp && st.mtimeMs === this.stamp.mtimeMs && st.size === this.stamp.size)) return null;
+            const text = yield* step(io.readFile(this.path, "utf8"));
+            const hash = contentHash(text);
+            const accept = () => { this.stamp = { mtimeMs: st.mtimeMs, size: st.size, hash }; };
+            if (this.stamp && hash === this.stamp.hash) {
+                accept();
+                return null;
+            }
+            return { text, accept };
         } catch {
             return null;
         }
-        // Fast path: byte-for-byte what we last wrote. No read, no parse.
-        if (this.stamp && st.mtimeMs === this.stamp.mtimeMs && st.size === this.stamp.size) return null;
-        let text: string;
-        try {
-            text = this.fs.readFileSync(this.path, "utf8");
-        } catch {
-            return null;
-        }
-        const hash = contentHash(text);
-        // Touched (mtime moved) but identical content — re-stamp, nothing to absorb.
-        if (this.stamp && hash === this.stamp.hash) {
-            this.stamp = { mtimeMs: st.mtimeMs, size: st.size, hash };
-            return null;
-        }
-        return { text, accept: () => (this.stamp = { mtimeMs: st.mtimeMs, size: st.size, hash }) };
     }
 
     /**
@@ -129,57 +143,51 @@ export class SharedJsonFile {
      * file open), the write falls back to writing in place.
      */
     write(text: string): void {
-        this.rotateBackups();
-        const rename = this.fs.renameSync?.bind(this.fs);
+        runSync(this.save(this.syncIO(), text));
+    }
+
+    writeAsync(fs: AsyncFiles, text: string): Promise<void> {
+        return runAsync(this.save(fs, text));
+    }
+
+    private *save(io: AsyncFiles | ReturnType<SharedJsonFile["syncIO"]>, text: string): FileSteps<void> {
+        if (this.backups) {
+            try {
+                if (yield* step(io.stat(this.path))) {
+                    for (let i = this.backups; i > 0; i--) {
+                        const from = i === 1 ? this.path : backupFile(this.path, i - 1);
+                        const to = backupFile(this.path, i);
+                        if (i > 1) {
+                            try { if (!(yield* step(io.stat(from)))) continue; }
+                            catch (error) {
+                                if ((error as { code?: string })?.code === "ENOENT") continue;
+                                throw error;
+                            }
+                        }
+                        if (i > 1 && io.rename) yield* step(io.rename(from, to));
+                        else if (io.copyFile) yield* step(io.copyFile(from, to));
+                        else yield* step(io.writeFile(to, yield* step(io.readFile(from, "utf8"))));
+                    }
+                }
+            } catch { /* Backup failures must not prevent a save. */ }
+        }
         let written = false;
-        if (rename) {
+        if (io.rename) {
             const tmp = `${this.path}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.tmp`;
             try {
-                this.fs.writeFileSync(tmp, text);
-                rename(tmp, this.path);
+                yield* step(io.writeFile(tmp, text));
+                yield* step(io.rename(tmp, this.path));
                 written = true;
             } catch {
-                try {
-                    this.fs.unlinkSync?.(tmp);
-                } catch {
-                    /* best effort: a stray temp file is harmless */
-                }
+                try { yield* step(io.unlink?.(tmp)); } catch { /* best effort */ }
             }
         }
-        if (!written) this.fs.writeFileSync(this.path, text);
+        if (!written) yield* step(io.writeFile(this.path, text));
         try {
-            const st = this.fs.statSync(this.path);
-            this.stamp = { mtimeMs: st.mtimeMs, size: st.size, hash: contentHash(text) };
+            const st = yield* step(io.stat(this.path));
+            this.stamp = st ? { mtimeMs: st.mtimeMs, size: st.size, hash: contentHash(text) } : null;
         } catch {
             this.stamp = null;
         }
-    }
-
-    /**
-     * Shift `.bak.(n-1)` → `.bak.n` down to `.bak.1`, then copy the current file to
-     * `.bak.1`. Best effort: a backup that cannot be written never blocks the write
-     * it protects.
-     */
-    private rotateBackups(): void {
-        if (this.backups === 0 || !this.fs.existsSync(this.path)) return;
-        try {
-            for (let i = this.backups; i > 1; i--) {
-                const from = backupFile(this.path, i - 1);
-                if (this.fs.existsSync(from)) this.moveFile(from, backupFile(this.path, i));
-            }
-            const newest = backupFile(this.path, 1);
-            if (this.fs.copyFileSync) this.fs.copyFileSync(this.path, newest);
-            else this.fs.writeFileSync(newest, this.fs.readFileSync(this.path, "utf8"));
-        } catch {
-            /* best effort */
-        }
-    }
-
-    private moveFile(from: string, to: string): void {
-        if (this.fs.renameSync) {
-            this.fs.renameSync(from, to);
-            return;
-        }
-        this.fs.writeFileSync(to, this.fs.readFileSync(from, "utf8"));
     }
 }

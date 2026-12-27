@@ -20,10 +20,12 @@
  * is idempotent and backup-safe, matching install.ts.
  */
 
+import { runAsync, runSync, step, type FileSteps } from "../fileSteps.js";
+import { asyncInstallerFiles, installerFiles } from "./install.js";
 import nodePath from "node:path";
 import { CONTENT_LOST_LABEL, STUB_PREFIX } from "../compaction.js";
 import type { FsLike } from "./install.js";
-import { CANONICAL_MEMORY_SEGMENTS, LEGACY_MEMORY_SEGMENTS, MEMORY_FILE_ENV, migrateMemorySnapshot } from "./server-spec.js";
+import { CANONICAL_MEMORY_SEGMENTS, LEGACY_MEMORY_SEGMENTS, MEMORY_FILE_ENV, migration, syncMigrationFiles } from "./server-spec.js";
 
 /** `path.join(os.homedir(), "<seg>", …)` as hook-script source. */
 const homeJoin = (segments: readonly string[]) =>
@@ -31,7 +33,7 @@ const homeJoin = (segments: readonly string[]) =>
 
 /** Reuse the installer/server migration in the dependency-free plugin script. */
 function runtimeMemoryFileExpr(): string {
-    return `process.env[${JSON.stringify(MEMORY_FILE_ENV)}] || (${migrateMemorySnapshot.toString()})(fs, path, ${homeJoin(CANONICAL_MEMORY_SEGMENTS)}, ${homeJoin(LEGACY_MEMORY_SEGMENTS)})`;
+    return `process.env[${JSON.stringify(MEMORY_FILE_ENV)}] || (${runSync.toString()})((${migration.toString()})((${syncMigrationFiles.toString()})(fs), path, ${homeJoin(CANONICAL_MEMORY_SEGMENTS)}, ${homeJoin(LEGACY_MEMORY_SEGMENTS)}, ${step.toString()}))`;
 }
 
 /**
@@ -394,25 +396,36 @@ export function installClaudeCombo(opts: {
     claudeDir: string;
     memoryFile: string | null;
 }): { hookScript: string; addedHooks: string[]; settingsFile: string } {
-    const { fs, memoryFile } = opts;
+    return runSync(installCombo(opts, installerFiles(opts.fs)));
+}
+
+export function installClaudeComboAsync(opts: { claudeDir: string; memoryFile: string | null }) {
+    return runAsync(installCombo(opts, asyncInstallerFiles));
+}
+
+function* installCombo(
+    opts: { claudeDir: string; memoryFile: string | null },
+    fs: ReturnType<typeof installerFiles> | typeof asyncInstallerFiles,
+): FileSteps<{ hookScript: string; addedHooks: string[]; settingsFile: string }> {
+    const { memoryFile } = opts;
     const paths = claudeComboPaths(opts.claudeDir);
 
     // 1) Hook script.
     const hookDir = nodePath.dirname(paths.hookScript);
-    fs.mkdirSync(hookDir, { recursive: true });
-    fs.writeFileSync(paths.hookScript, bfmemHookSource(memoryFile));
+    yield* step(fs.mkdir(hookDir, { recursive: true }));
+    yield* step(fs.writeFile(paths.hookScript, bfmemHookSource(memoryFile)));
 
     // 2) Companion skill.
     const skillDir = nodePath.dirname(paths.companionSkill);
-    fs.mkdirSync(skillDir, { recursive: true });
-    fs.writeFileSync(paths.companionSkill, companionSkillMd());
+    yield* step(fs.mkdir(skillDir, { recursive: true }));
+    yield* step(fs.writeFile(paths.companionSkill, companionSkillMd()));
 
     // 3) Merge hooks into settings.json.
     let settings: Record<string, unknown> = {};
-    if (fs.existsSync(paths.settingsFile)) {
-        try { settings = JSON.parse(fs.readFileSync(paths.settingsFile, "utf8")) as Record<string, unknown>; }
+    if (yield* step(fs.exists(paths.settingsFile))) {
+        try { settings = JSON.parse(yield* step(fs.readFile(paths.settingsFile, "utf8"))) as Record<string, unknown>; }
         catch { throw new Error("existing settings.json is not valid JSON"); }
-        fs.copyFileSync(paths.settingsFile, `${paths.settingsFile}.bak`);
+        yield* step(fs.copyFile(paths.settingsFile, `${paths.settingsFile}.bak`));
     }
     const hooks = (settings.hooks && typeof settings.hooks === "object" ? settings.hooks : {}) as Record<string, unknown>;
     // Compare commands by a normalized form (path separators unified, whitespace
@@ -429,17 +442,21 @@ export function installClaudeCombo(opts: {
         // Drop any existing group that points at OUR hook script for THIS mode
         // (any path-separator variant), then re-add exactly one canonical entry.
         // This both dedupes accidental duplicates and refreshes the command.
-        const kept = arr.filter((g) => !(g.hooks || []).some((h) => {
-            const n = normCmd(h.command ?? "");
-            return n.includes(hookRef) && n.endsWith(mode);
-        }));
+        const kept: typeof arr = [];
+        groups: for (const group of arr) {
+            if (group.hooks) for (const hook of group.hooks) {
+                const n = normCmd(hook.command ?? "");
+                if (n.includes(hookRef) && n.endsWith(mode)) continue groups;
+            }
+            kept.push(group);
+        }
         const wasPresent = kept.length !== arr.length;
         kept.push({ hooks: [{ type: "command", command }] });
         hooks[event] = kept;
         if (!wasPresent) added.push(event);
     }
     settings.hooks = hooks;
-    fs.writeFileSync(paths.settingsFile, `${JSON.stringify(settings, null, 2)}\n`);
+    yield* step(fs.writeFile(paths.settingsFile, `${JSON.stringify(settings, null, 2)}\n`));
 
     return { hookScript: paths.hookScript, addedHooks: added, settingsFile: paths.settingsFile };
 }

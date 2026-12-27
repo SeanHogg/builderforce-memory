@@ -30,7 +30,7 @@ export interface EpisodeFolders {
      * id. Forgetting everything calls this once per KNOWN episode — never a recursive
      * delete of the parent, which sits beside a user-chosen memory file.
      */
-    remove(episodeId: string): void;
+    remove(episodeId: string): Promise<void> | void;
 }
 
 /** Episode ids are also folder names — anything that could leave the folder is refused. */
@@ -88,7 +88,7 @@ export class FileExperienceStore implements ExperienceStore {
     async deleteEpisode(id: string): Promise<boolean> {
         this.fresh();
         const ok = await this.inner.deleteEpisode(id);
-        if (isSafeExperienceId(id)) this.folders.remove(id);
+        if (isSafeExperienceId(id)) await this.folders.remove(id);
         return ok;
     }
 
@@ -143,6 +143,6 @@ export class FileExperienceStore implements ExperienceStore {
         this.fresh();
         const known = (await this.inner.snapshot()).episodes.map((e) => e.id).filter(isSafeExperienceId);
         await this.inner.clear();
-        for (const id of known) this.folders.remove(id);
+        for (const id of known) await this.folders.remove(id);
     }
 }

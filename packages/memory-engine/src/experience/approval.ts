@@ -20,11 +20,11 @@ const IRREVERSIBLE = new Set([
 ]);
 
 /** CJK has no word boundaries, so these are matched as substrings. */
-const IRREVERSIBLE_CJK = ['发送', '提交', '支付', '付款', '购买', '下单', '删除', '确认', '转账', '发布'];
+const IRREVERSIBLE_CJK = /发送|提交|支付|付款|购买|下单|删除|确认|转账|发布/;
 
 export function isIrreversibleLabel(label: string): boolean {
   const lower = label.toLowerCase();
-  if (IRREVERSIBLE_CJK.some((w) => lower.includes(w))) return true;
+  if (IRREVERSIBLE_CJK.test(lower)) return true;
   return lower.split(/[^\p{L}\p{N}]+/u).some((w) => w.length > 0 && IRREVERSIBLE.has(w));
 }
 

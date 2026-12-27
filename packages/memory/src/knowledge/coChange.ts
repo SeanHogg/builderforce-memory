@@ -172,6 +172,23 @@ class PairCounter {
 const byRank = (a: Pick<CoChangePartner, 'confidence' | 'lift' | 'ref'>, b: Pick<CoChangePartner, 'confidence' | 'lift' | 'ref'>): number =>
     b.confidence - a.confidence || b.lift - a.lift || compareStr(a.ref, b.ref);
 
+/**
+ * Visit the strict upper triangle in stable row order. Both live edges and
+ * history counts require every unordered pair. No pair arrays are allocated.
+ */
+export function visitChangePairs<T>(items: readonly T[], visit: (a: T, b: T) => void): void {
+    let left = 0;
+    let right = 1;
+    while (right < items.length) {
+        visit(items[left]!, items[right]!);
+        right++;
+        if (right === items.length) {
+            left++;
+            right = left + 1;
+        }
+    }
+}
+
 /** Partners over an already-kept history. */
 function partnersOf(kept: readonly KeptCommit[], opts: CoChangeOptions): Map<NodeRef, CoChangePartner[]> {
     const minSupport = opts.minSupport ?? COCHANGE_MIN_SUPPORT;
@@ -180,7 +197,9 @@ function partnersOf(kept: readonly KeptCommit[], opts: CoChangeOptions): Map<Nod
     const n = kept.length;
 
     // Pass 1: ofSelf. A file seen in fewer than minSupport commits can be in no kept pair, so pass 2 skips it.
-    const order = [...new Set(kept.flatMap((c) => c.refs))].sort(compareStr);
+    const unique = new Set<NodeRef>();
+    for (const commit of kept) for (const ref of commit.refs) unique.add(ref);
+    const order = [...unique].sort(compareStr);
     const index = new Map(order.map((r, i) => [r, i] as const));
     const m = order.length;
     const ofSelf = new Array<number>(m).fill(0);
@@ -188,11 +207,15 @@ function partnersOf(kept: readonly KeptCommit[], opts: CoChangeOptions): Map<Nod
 
     // Pass 2: pair counts over index pairs (i < j).
     const pairs = new PairCounter();
+    const ids: number[] = [];
+    const countPair = (a: number, b: number) => pairs.add(a, b);
     for (const c of kept) {
-        const ids = c.refs.map((r) => index.get(r)!).filter((i) => ofSelf[i]! >= minSupport); // sorted refs ⇒ ascending ids
-        for (let x = 0; x < ids.length; x++) {
-            for (let y = x + 1; y < ids.length; y++) pairs.add(ids[x]!, ids[y]!);
+        ids.length = 0;
+        for (const ref of c.refs) {
+            const i = index.get(ref)!;
+            if (ofSelf[i]! >= minSupport) ids.push(i);
         }
+        visitChangePairs(ids, countPair);
     }
 
     // Candidates carry only counts and the ranking keys; the interval (an iterative inverse-beta solve) is computed after the

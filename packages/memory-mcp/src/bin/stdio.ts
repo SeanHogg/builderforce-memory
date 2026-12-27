@@ -38,13 +38,13 @@ import { createLocalMemoryStoreBackend } from "../backends/memory-store.js";
 import { createRecallEmbedder } from "../embedding/index.js";
 import { readFile } from "node:fs/promises";
 import { createExperienceHost } from "../experience/host.js";
-import { resolveMemoryFile } from "../install/server-spec.js";
+import { resolveMemoryFileAsync } from "../install/server-spec.js";
 import { lazyRecallProbe } from "../model/recall-probe.js";
 import { runStdio } from "../transports/stdio.js";
 
 const log = (line: string) => void process.stderr.write(`${line}\n`);
 // The installer, servers and generated hook share the canonical store resolver.
-const memoryFile = resolveMemoryFile(process.env, undefined, { log });
+const memoryFile = await resolveMemoryFileAsync(process.env, undefined, { log });
 
 const backend = await createLocalMemoryStoreBackend({
     dbName: process.env["BUILDERFORCE_MEMORY_DB"],

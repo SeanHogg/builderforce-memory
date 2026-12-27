@@ -56,6 +56,7 @@ export const DEFAULT_RECALL_RANKING: Readonly<Required<RecallRanking>> = Object.
 });
 
 interface MemoryStoreLike {
+    importAll?(entries: Array<MemoryEntryLike & { timestamp: number; seq: number }>, strategy: "overwrite"): Promise<void>;
     remember(
         key: string,
         content: string,
@@ -301,42 +302,56 @@ class DiskPersistedBackend implements MemoryBackend {
         private readonly inner: MemoryStoreBackend,
         private readonly store: MemoryStoreLike,
         private readonly file: SharedJsonFile,
+        private readonly disk: typeof import("node:fs/promises"),
+        private readonly maxEntries: number,
     ) {}
 
+    // A refresh, mutation and snapshot are a single ordered operation.
+    // In particular, no reader can rehydrate an older file during a save.
+    private tail: Promise<void> = Promise.resolve();
+
+    private ordered<T>(action: () => Promise<T>): Promise<T> {
+        const result = this.tail.then(async () => {
+            await this.ensureFresh();
+            return action();
+        });
+        this.tail = result.then(() => undefined, () => undefined);
+        return result;
+    }
+
     async recall(query: string, topK: number): Promise<RecallHit[]> {
-        await this.ensureFresh();
-        return this.inner.recall(query, topK);
+        return this.ordered(() => this.inner.recall(query, topK));
     }
     async recallRanked(query: string, topK: number): Promise<RankedRecall> {
-        await this.ensureFresh();
-        return this.inner.recallRanked(query, topK);
+        return this.ordered(() => this.inner.recallRanked(query, topK));
     }
     async get(key: string): Promise<RecallHit | undefined> {
-        await this.ensureFresh();
-        return this.inner.get(key);
+        return this.ordered(() => this.inner.get(key));
     }
     async recallByTag(tag: string, limit: number): Promise<RecallHit[]> {
-        await this.ensureFresh();
-        return this.inner.recallByTag(tag, limit);
+        return this.ordered(() => this.inner.recallByTag(tag, limit));
     }
 
     async remember(input: RememberInput): Promise<void> {
-        await this.ensureFresh();
-        await this.inner.remember(input);
-        await this.snapshot();
+        return this.ordered(async () => {
+            await this.inner.remember(input);
+            await this.snapshot();
+        });
     }
 
     /** Batch write — ONE snapshot for the whole set, so compacting N keys is not N full rewrites. */
     async rememberMany(inputs: RememberInput[]): Promise<void> {
-        await this.ensureFresh();
-        await this.inner.rememberMany(inputs);
-        await this.snapshot();
+        return this.ordered(async () => {
+            await this.inner.rememberMany(inputs);
+            await this.snapshot();
+        });
     }
 
     async forget(key: string): Promise<void> {
-        await this.ensureFresh();
-        await this.inner.forget(key);
-        await this.snapshot();
+        return this.ordered(async () => {
+            await this.inner.forget(key);
+            await this.snapshot();
+        });
     }
 
     /**
@@ -346,7 +361,7 @@ class DiskPersistedBackend implements MemoryBackend {
      * two different paths.
      */
     async ensureFresh(): Promise<void> {
-        const changed = this.file.readIfChanged();
+        const changed = await this.file.readIfChangedAsync(this.disk);
         if (!changed) return;
         const entries = parseSnapshot(changed.text);
         // Corrupt/partial snapshot (a half-written file, say): keep what we have
@@ -364,8 +379,19 @@ class DiskPersistedBackend implements MemoryBackend {
      * dropped on persist; the snapshot is the long-term tier.
      */
     private async replaceStore(entries: SnapshotEntry[]): Promise<void> {
+        const current = await this.store.recallAll();
+        // Hydrate an empty store in one transaction. Oversized snapshots still
+        // go through remember so that per-write eviction semantics are preserved.
+        if (!current.length && entries.length <= this.maxEntries && this.store.importAll) {
+            const now = Date.now();
+            await this.store.importAll(entries.map(({ key, content, tags, importance, timestamp }, i) => ({
+                key, content, tags, importance, seq: i + 1,
+                timestamp: typeof timestamp === "number" && Number.isFinite(timestamp) ? timestamp : now,
+            })), "overwrite");
+            return;
+        }
         const wanted = new Set(entries.map((e) => e.key));
-        for (const existing of await this.store.recallAll()) {
+        for (const existing of current) {
             if (!wanted.has(existing.key)) await this.store.forget(existing.key);
         }
         for (const raw of entries) {
@@ -383,15 +409,15 @@ class DiskPersistedBackend implements MemoryBackend {
      * derived `contentLost` flags stop naming them.
      */
     async archive(facts: ArchivedFact[]): Promise<void> {
-        await this.ensureFresh();
-        const lostBefore = new Set(await this.inner.lostKeys());
-        await this.inner.archive(facts);
-        if (facts.some((f) => lostBefore.has(f.key))) await this.snapshot();
+        return this.ordered(async () => {
+            const lostBefore = new Set(await this.inner.lostKeys());
+            await this.inner.archive(facts);
+            if (facts.some((f) => lostBefore.has(f.key))) await this.snapshot();
+        });
     }
 
     async lostKeys(): Promise<string[]> {
-        await this.ensureFresh();
-        return this.inner.lostKeys();
+        return this.ordered(() => this.inner.lostKeys());
     }
 
     private async snapshot(): Promise<void> {
@@ -405,7 +431,7 @@ class DiskPersistedBackend implements MemoryBackend {
             timestamp: e.timestamp,
             ...(isContentLost(e.content, rows[e.key]) ? { contentLost: true as const } : {}),
         }));
-        this.file.write(JSON.stringify(out, null, 2));
+        await this.file.writeAsync(this.disk, JSON.stringify(out, null, 2));
     }
 }
 
@@ -465,7 +491,7 @@ export async function createLocalMemoryStoreBackend(opts: LocalBackendOptions = 
     // being rebuilt, rewritten by another process, or capped — see fact-archive.ts.
     const archive = new FileFactArchive(opts.archiveFile ?? defaultArchiveFile(opts.persistFile), fs);
     const backend = new MemoryStoreBackend(store, runtime, { archive, ranking: opts.ranking });
-    const persisted = new DiskPersistedBackend(backend, store, new SharedJsonFile(opts.persistFile, fs));
+    const persisted = new DiskPersistedBackend(backend, store, new SharedJsonFile(opts.persistFile, fs), fs.promises, maxEntries);
     // Boot hydration IS the freshness check with no stamp yet — see ensureFresh().
     await persisted.ensureFresh();
 

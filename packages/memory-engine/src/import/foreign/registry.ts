@@ -72,9 +72,8 @@ export function foreignMambaAdapterFor(config: ForeignConfig): ForeignMambaAdapt
   const architectures = architecturesOf(config);
   const modelType = modelTypeOf(config);
 
-  const byArch = FOREIGN_MAMBA_ADAPTERS.find((a) =>
-    architectures.some((name) => a.architectures.includes(name)),
-  );
+  const requested = new Set(architectures);
+  const byArch = FOREIGN_MAMBA_ADAPTERS.find((a) => a.architectures.some(name => requested.has(name)));
   if (byArch) return byArch;
 
   const byType = modelType

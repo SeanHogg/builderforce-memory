@@ -25,11 +25,11 @@ import http from "node:http";
 import { createLocalMemoryStoreBackend } from "../backends/memory-store.js";
 import { createRecallEmbedder } from "../embedding/index.js";
 import { createExperienceHost } from "../experience/host.js";
-import { resolveMemoryFile } from "../install/server-spec.js";
+import { resolveMemoryFileAsync } from "../install/server-spec.js";
 import { lazyRecallProbe } from "../model/recall-probe.js";
 import { createMemoryHttpHandler } from "../transports/http.js";
 
-const memoryFile = resolveMemoryFile(process.env, undefined, {
+const memoryFile = await resolveMemoryFileAsync(process.env, undefined, {
     log: (line) => void process.stderr.write(`${line}\n`),
 });
 

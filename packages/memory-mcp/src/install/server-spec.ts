@@ -7,6 +7,7 @@
  * server is launched, so the per-host adapters never re-derive the command.
  */
 
+import { step, runSync, runAsync, type FileSteps } from "../fileSteps.js";
 import nodeFs from "node:fs";
 import nodeOs from "node:os";
 import nodePath from "node:path";
@@ -50,48 +51,63 @@ export interface ResolveMemoryFileOptions {
     log?: (line: string) => void;
 }
 
-/**
- * Also embedded in the standalone Claude hook. Keep all runtime dependencies
- * in the arguments so the generated script runs without installed packages.
- */
-export function migrateMemorySnapshot(
-    fs: typeof nodeFs,
+// The hook embeds these functions, so their runtime dependencies are arguments.
+export function syncMigrationFiles(fs: typeof nodeFs) {
+    const { cpSync: copy, lstatSync: stat } = fs;
+    return {
+        stat: fs.statSync, mkdir: fs.mkdirSync, mkdtemp: fs.mkdtempSync,
+        copyFile: fs.copyFileSync, link: fs.linkSync, lstat: fs.lstatSync,
+        copyEpisodes: (from: string, to: string) => copy(from, to, {
+            recursive: true, force: false, filter: source => !stat(source).isSymbolicLink(),
+        }),
+        rm: fs.rmSync,
+    };
+}
+
+export function* migration(
+    fs: ReturnType<typeof syncMigrationFiles> | typeof asyncMigrationFiles,
     path: typeof nodePath,
     canonical: string,
     legacy: string,
+    step: typeof import("../fileSteps.js").step,
     log?: (line: string) => void,
-): string {
-    const fileStat = (file: string) => {
-        const stat = fs.statSync(file, { throwIfNoEntry: false });
-        if (stat && !stat.isFile()) throw new Error("Memory snapshot path is not a file: " + file);
-        return stat;
-    };
+): FileSteps<string> {
+    function* fileStat(file: string) {
+        try {
+            const stat = yield* step(fs.stat(file));
+            if (!stat.isFile()) throw new Error("Memory snapshot path is not a file: " + file);
+            return stat;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+            throw error;
+        }
+    }
 
     const parent = path.dirname(canonical);
     const legacyParent = path.dirname(legacy);
     const canonicalExperience = path.join(parent, "experience.json");
     const legacyExperience = path.join(legacyParent, "experience.json");
-    const current = fileStat(canonical);
-    const prior = !current || log ? fileStat(legacy) : undefined;
+    const current = yield* fileStat(canonical);
+    const prior = !current || log ? yield* fileStat(legacy) : undefined;
     const importSnapshot = !current && !!prior;
-    const importExperience = !fileStat(canonicalExperience) && !!fileStat(legacyExperience);
+    const importExperience = !(yield* fileStat(canonicalExperience)) && !!(yield* fileStat(legacyExperience));
     if (current && log && prior && prior.mtimeMs > current.mtimeMs) {
         log("[builderforce-memory] Using " + canonical + ". A newer legacy snapshot is available at " + legacy + ".");
     }
     if (!importSnapshot && !importExperience) return canonical;
 
-    fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
-    const staged = fs.mkdtempSync(path.join(parent, ".memory-import-"));
+    yield* step(fs.mkdir(parent, { recursive: true, mode: 0o700 }));
+    const staged = yield* step(fs.mkdtemp(path.join(parent, ".memory-import-")));
     const stagedSnapshot = path.join(staged, "snapshot");
     const stagedArchive = path.join(staged, "archive");
     const stagedExperience = path.join(staged, "experience");
     const archiveOf = (snapshot: string) => snapshot.replace(/\.json$/i, "") + ".archive.json";
-    const publish = (from: string, to: string): boolean => {
+    function* publish(from: string, to: string): FileSteps<boolean> {
         try {
-            fs.linkSync(from, to);
+            yield* step(fs.link(from, to));
             return true;
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "EEXIST" && fileStat(to)) return false;
+            if ((error as NodeJS.ErrnoException).code === "EEXIST" && (yield* fileStat(to))) return false;
             throw error;
         }
     };
@@ -100,37 +116,58 @@ export function migrateMemorySnapshot(
         // Stage complete files in the destination filesystem. Link publishes each
         // file atomically with no replacement if another process imported first.
         if (importSnapshot) {
-            fs.copyFileSync(legacy, stagedSnapshot);
+            yield* step(fs.copyFile(legacy, stagedSnapshot));
             const legacyArchive = archiveOf(legacy);
-            if (fileStat(legacyArchive) && !fileStat(canonical)) {
-                fs.copyFileSync(legacyArchive, stagedArchive);
-                publish(stagedArchive, archiveOf(canonical));
+            if ((yield* fileStat(legacyArchive)) && !(yield* fileStat(canonical))) {
+                yield* step(fs.copyFile(legacyArchive, stagedArchive));
+                yield* publish(stagedArchive, archiveOf(canonical));
             }
-            if (publish(stagedSnapshot, canonical)) {
+            if (yield* publish(stagedSnapshot, canonical)) {
                 log?.("[builderforce-memory] Imported " + legacy + " into " + canonical + ".");
             }
         }
         if (importExperience) {
-            fs.copyFileSync(legacyExperience, stagedExperience);
+            yield* step(fs.copyFile(legacyExperience, stagedExperience));
             const episodes = path.join(legacyParent, "episodes");
-            if (fs.lstatSync(episodes, { throwIfNoEntry: false })?.isDirectory()) {
-                fs.cpSync(episodes, path.join(parent, "episodes"), {
-                    recursive: true,
-                    force: false,
-                    filter: (source) => !fs.lstatSync(source).isSymbolicLink(),
-                });
+            let directory = false;
+            try { directory = (yield* step(fs.lstat(episodes))).isDirectory(); }
+            catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
             }
-            if (publish(stagedExperience, canonicalExperience)) {
+            if (directory) yield* step(fs.copyEpisodes(episodes, path.join(parent, "episodes")));
+            if (yield* publish(stagedExperience, canonicalExperience)) {
                 log?.("[builderforce-memory] Imported " + legacyExperience + " into " + canonicalExperience + ".");
             }
         }
         return canonical;
     } finally {
-        for (const file of [stagedArchive, stagedSnapshot, stagedExperience]) {
-            if (fs.existsSync(file)) fs.unlinkSync(file);
-        }
-        fs.rmdirSync(staged);
+        yield* step(fs.rm(staged, { recursive: true, force: true }));
     }
+}
+
+export function migrateMemorySnapshot(fs: typeof nodeFs, path: typeof nodePath, canonical: string, legacy: string, log?: (line: string) => void) {
+    return runSync(migration(syncMigrationFiles(fs), path, canonical, legacy, step, log));
+}
+
+const asyncMigrationFiles = {
+    ...nodeFs.promises,
+    copyEpisodes(from: string, to: string) {
+        return nodeFs.promises.cp(from, to, {
+            recursive: true, force: false,
+            filter: async source => !(await nodeFs.promises.lstat(source)).isSymbolicLink(),
+        });
+    },
+};
+
+export async function resolveMemoryFileAsync(
+    env: Record<string, string | undefined> = process.env,
+    homedir?: string,
+    opts: ResolveMemoryFileOptions = {},
+): Promise<string> {
+    const explicit = env[MEMORY_FILE_ENV];
+    if (explicit) return explicit;
+    const [canonical, legacy] = memoryFileCandidates(homedir);
+    return runAsync(migration(asyncMigrationFiles, nodePath, canonical, legacy, step, opts.log));
 }
 
 /** Resolve an explicit override or the canonical default, importing legacy data once. */

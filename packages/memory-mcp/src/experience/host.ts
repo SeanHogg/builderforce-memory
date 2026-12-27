@@ -126,12 +126,14 @@ export async function openExperienceHost(opts: OpenExperienceHostOptions): Promi
     const dir = path.dirname(opts.memoryFile);
     const file = path.join(dir, "experience.json");
     const episodesDir = path.join(dir, "episodes");
-    fs.mkdirSync(episodesDir, { recursive: true });
+    const ops = opts.fs ? { mkdir: fs.mkdirSync.bind(fs), rm: fs.rmSync.bind(fs) }
+        : (fs as typeof import("node:fs")).promises;
+    await ops.mkdir(episodesDir, { recursive: true });
 
     const shared = new SharedJsonFile(file, fs);
     const inner = new engine.InMemoryExperienceStore(undefined, (s) => shared.write(JSON.stringify(s, null, 2)));
     const store = new FileExperienceStore(inner, shared, engine.parseSnapshot, {
-        remove: (id) => fs.rmSync(path.join(episodesDir, id), { recursive: true, force: true }),
+        remove: (id) => ops.rm(path.join(episodesDir, id), { recursive: true, force: true }),
     });
     const { modelFile, tokenizerFile } = opts;
     const loadModel = async () => (modelFile ? loadEvermindPackage(modelFile, tokenizerFile, opts.engine as never) : null);

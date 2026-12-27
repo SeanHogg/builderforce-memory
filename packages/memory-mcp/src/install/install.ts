@@ -7,6 +7,7 @@
  * so the merge logic is unit-testable without touching a real machine.
  */
 
+import { runAsync, runSync, step, type FileSteps } from "../fileSteps.js";
 import nodeFs from "node:fs";
 import nodeOs from "node:os";
 import nodePath from "node:path";
@@ -50,44 +51,41 @@ function defaultHostEnv(): HostEnv {
     return { homedir: nodeOs.homedir(), platform: process.platform, env: process.env };
 }
 
-function ensureParent(fs: FsLike, file: string): void {
-    const dir = nodePath.dirname(file);
-    if (dir) fs.mkdirSync(dir, { recursive: true });
+export function installerFiles(fs: FsLike) {
+    return {
+        exists: fs.existsSync.bind(fs),
+        mkdir: fs.mkdirSync.bind(fs),
+        copyFile: fs.copyFileSync.bind(fs),
+        writeFile: fs.writeFileSync.bind(fs),
+        readFile: fs.readFileSync.bind(fs),
+    };
 }
 
-function writeConfig(fs: FsLike, file: string, document: string): void {
-    if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak`);
-    ensureParent(fs, file);
-    fs.writeFileSync(file, document);
-}
+export const asyncInstallerFiles = {
+    ...nodeFs.promises,
+    exists: (path: string) => nodeFs.promises.access(path).then(() => true, () => false),
+};
 
-/** A host is "present" if its config file or its parent directory already exists. */
-function isPresent(fs: FsLike, file: string): boolean {
-    return fs.existsSync(file) || fs.existsSync(nodePath.dirname(file));
-}
+type Files = ReturnType<typeof installerFiles> | typeof asyncInstallerFiles;
 
-function installHostConfig(fs: FsLike, host: HostAdapter, file: string, spec: StdioServerSpec): InstallStatus {
-    const document = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+function* installHostConfig(fs: Files, host: HostAdapter, file: string, spec: StdioServerSpec): FileSteps<InstallStatus> {
+    const present = yield* step(fs.exists(file));
+    const document = present ? yield* step(fs.readFile(file, "utf8")) : "";
     const next = writeMcpConfig(document, host.id, SERVER_KEY, { transport: "stdio", ...spec });
     if (next === document) return "skipped";
     const existed = readMcpConfig(document, host.id).has(SERVER_KEY);
-    writeConfig(fs, file, next);
+    if (present) yield* step(fs.copyFile(file, `${file}.bak`));
+    else yield* step(fs.mkdir(nodePath.dirname(file), { recursive: true }));
+    yield* step(fs.writeFile(file, next));
     return existed ? "updated" : "installed";
 }
 
-function resolveHosts(selector: HostSelector, fs: FsLike, hostEnv: HostEnv): HostAdapter[] {
-    if (Array.isArray(selector)) {
-        return selector.map((id) => {
-            const h = findHost(id);
-            if (!h) throw new Error(`unknown host "${id}" (known: ${HOSTS.map((x) => x.id).join(", ")})`);
-            return h;
-        });
-    }
-    if (selector === "all") return HOSTS;
-    // "auto": only hosts that look installed on this machine.
-    return HOSTS.filter((h) => {
-        const p = h.configPath(hostEnv);
-        return p !== null && isPresent(fs, p);
+function resolveHosts(selector: HostSelector): HostAdapter[] {
+    if (!Array.isArray(selector)) return HOSTS;
+    return selector.map((id) => {
+        const host = findHost(id);
+        if (!host) throw new Error(`unknown host "${id}" (known: ${HOSTS.map((x) => x.id).join(", ")})`);
+        return host;
     });
 }
 
@@ -97,7 +95,10 @@ function resolveHosts(selector: HostSelector, fs: FsLike, hostEnv: HostEnv): Hos
  * `status:"error"` so one bad config can't abort the rest.
  */
 export function installMemoryServer(opts: InstallOptions = {}): InstallResult[] {
-    const fs: FsLike = opts.fs ?? nodeFs;
+    return runSync(register(opts, installerFiles(opts.fs ?? nodeFs)));
+}
+
+function* register(opts: InstallOptions, fs: Files): FileSteps<InstallResult[]> {
     const hostEnv = opts.hostEnv ?? defaultHostEnv();
     const selector: HostSelector = opts.hosts ?? "auto";
     const spec = buildServerSpec({
@@ -108,22 +109,25 @@ export function installMemoryServer(opts: InstallOptions = {}): InstallResult[] 
         version: opts.version,
     });
 
-    const hosts = resolveHosts(selector, fs, hostEnv);
-    return hosts.map((host): InstallResult => {
+    const results: InstallResult[] = [];
+    for (const host of resolveHosts(selector)) {
         const file = host.configPath(hostEnv);
+        const base = { host: host.id, label: host.label, path: file };
         if (file === null) {
-            return { host: host.id, label: host.label, path: null, status: "unsupported", detail: "not available on this OS" };
+            if (selector !== "auto") results.push({ ...base, status: "unsupported", detail: "not available on this OS" });
+            continue;
         }
         try {
-            const status = installHostConfig(fs, host, file, spec);
-            return { host: host.id, label: host.label, path: file, status };
+            if (selector === "auto" && !(yield* step(fs.exists(nodePath.dirname(file)))) && !(yield* step(fs.exists(file)))) continue;
+            results.push({ ...base, status: yield* installHostConfig(fs, host, file, spec) });
         } catch (err) {
-            return { host: host.id, label: host.label, path: file, status: "error", detail: String((err as Error).message ?? err) };
+            results.push({ ...base, status: "error", detail: String((err as Error).message ?? err) });
         }
-    });
+    }
+    return results;
 }
 
 /** Async entry point retained for callers that already await installation. */
 export async function installMemoryServerWithSharedConfig(opts: InstallOptions = {}): Promise<InstallResult[]> {
-    return installMemoryServer(opts);
+    return runAsync(register(opts, opts.fs ? installerFiles(opts.fs) : asyncInstallerFiles));
 }

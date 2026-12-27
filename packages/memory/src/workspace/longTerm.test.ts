@@ -150,6 +150,24 @@ describe('promoteToLongTerm', () => {
 });
 
 describe('readLongTermAreas / writeLongTermAreas', () => {
+  it('coalesces repeated paths and bounds outstanding writes', async () => {
+    const fs = memFs();
+    const write = fs.writeText;
+    let active = 0, peak = 0;
+    fs.writeText = async (path, text) => {
+      peak = Math.max(peak, ++active);
+      await write(path, text);
+      active--;
+    };
+    const rows = Array.from({ length: 20 }, (_, i) => area({ area: 'a' + i }));
+    const last = area({ area: 'a0', map: 'last' });
+    await writeLongTermAreas(fs, [...rows, last]);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(8);
+    expect(fs.writes).toHaveLength(20);
+    expect(fs.files.get('memory/long-term/a0.md')).toBe(renderLongTermArea(last));
+  });
+
   it('bounds parallel reads and keeps filename order for equal keys', async () => {
     const fs = memFs();
     const titles = Array.from({ length: 19 }, (_, i) => String(i).padStart(2, '0'));
