@@ -140,7 +140,7 @@ export class SharedJsonFile {
                 written = true;
             } catch {
                 try {
-                    if (this.fs.existsSync(tmp)) this.fs.unlinkSync?.(tmp);
+                    this.fs.unlinkSync?.(tmp);
                 } catch {
                     /* best effort: a stray temp file is harmless */
                 }

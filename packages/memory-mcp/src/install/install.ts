@@ -52,7 +52,7 @@ function defaultHostEnv(): HostEnv {
 
 function ensureParent(fs: FsLike, file: string): void {
     const dir = nodePath.dirname(file);
-    if (dir && !fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    if (dir) fs.mkdirSync(dir, { recursive: true });
 }
 
 function writeConfig(fs: FsLike, file: string, document: string): void {

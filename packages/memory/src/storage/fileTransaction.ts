@@ -40,7 +40,33 @@ export class FileTransaction implements StorageTransaction {
     private readonly _byKey = new Map<string, StoredFactRecord[]>();
     private readonly _byTag = new Map<string, StoredFactRecord[]>();
 
+    // A read followed by a write to the same key needs just one position.
+    // Build the full index only if the transaction touches another key.
+    private readonly _positions = new Map<StorageStoreName, Map<string, number> | { id: string; index: number }>();
+
     constructor(private readonly _doc: NodeFileDocument) {}
+
+    private _position(store: Exclude<StorageStoreName, 'meta'>, id: string): number {
+        let positions = this._positions.get(store);
+        if (positions === undefined) {
+            const field = this._idField(store);
+            const index = this._table(store).findIndex(row => row[field] === id);
+            this._positions.set(store, { id, index });
+            return index;
+        }
+        if (!(positions instanceof Map)) {
+            if (positions.id === id) return positions.index;
+            positions = new Map();
+            const field = this._idField(store);
+            const table = this._table(store);
+            for (let i = 0; i < table.length; i++) {
+                const key = table[i]![field]!;
+                if (!positions.has(key)) positions.set(key, i);
+            }
+            this._positions.set(store, positions);
+        }
+        return positions.get(id) ?? -1;
+    }
 
     private _table(store: StorageStoreName): Array<{ id?: string; opId?: string; key?: string }> {
         return this._doc[store] as unknown as Array<{ id?: string; opId?: string; key?: string }>;
@@ -55,8 +81,7 @@ export class FileTransaction implements StorageTransaction {
     // are tables keyed by their id field, `meta` is a singleton keyed 'counters'.
     async get<T>(store: StorageStoreName, id: string): Promise<T | undefined> {
         if (store === 'meta') return (this._doc.meta?.key === id ? this._doc.meta : undefined) as T | undefined;
-        const f = this._idField(store);
-        return this._table(store).find((r) => r[f] === id) as T | undefined;
+        return this._table(store)[this._position(store, id)] as T | undefined;
     }
     async count(store: StorageStoreName): Promise<number> {
         if (store === 'meta') return this._doc.meta ? 1 : 0;
@@ -71,12 +96,23 @@ export class FileTransaction implements StorageTransaction {
             this._doc.meta = value as MetaCounters;
             return;
         }
+        this._putRow(store, value);
+    }
+    async putMany(store: Exclude<StorageStoreName, 'meta'>, values: readonly unknown[]): Promise<void> {
+        for (const value of values) this._putRow(store, value);
+    }
+    private _putRow(store: Exclude<StorageStoreName, 'meta'>, value: unknown): void {
         const f = this._idField(store);
         const table = this._table(store);
         const id = (value as Record<string, string>)[f]!;
-        const idx = table.findIndex((r) => r[f] === id);
+        const idx = this._position(store, id);
         if (idx >= 0) table[idx] = value as never;
-        else table.push(value as never);
+        else {
+            const positions = this._positions.get(store)!;
+            if (positions instanceof Map) positions.set(id, table.length);
+            else positions.index = table.length;
+            table.push(value as never);
+        }
         if (store === 'facts') this._indexDirty = true;
     }
     async delete(store: StorageStoreName, id: string): Promise<void> {
@@ -84,10 +120,23 @@ export class FileTransaction implements StorageTransaction {
             if (this._doc.meta?.key === id) this._doc.meta = emptyDocument().meta;
             return;
         }
-        const f = this._idField(store);
+        const idx = this._position(store, id);
+        if (idx < 0) return;
+        this._table(store).splice(idx, 1);
+        this._positions.delete(store);
+        if (store === 'facts') this._indexDirty = true;
+    }
+    async deleteMany(store: Exclude<StorageStoreName, 'meta'>, ids: readonly string[]): Promise<void> {
         const table = this._table(store);
-        const idx = table.findIndex((r) => r[f] === id);
-        if (idx >= 0) table.splice(idx, 1);
+        if (!ids.length || !table.length) return;
+        const remove = new Set(ids);
+        const field = this._idField(store);
+        let write = 0;
+        for (const row of table) {
+            if (!remove.has(row[field]!)) table[write++] = row;
+        }
+        table.length = write;
+        this._positions.delete(store);
         if (store === 'facts') this._indexDirty = true;
     }
 

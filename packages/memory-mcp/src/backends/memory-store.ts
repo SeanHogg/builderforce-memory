@@ -26,7 +26,7 @@ import type { MemoryBackend, RankedRecall, RecallHit, RememberInput } from "../b
 import { defaultArchiveFile, isContentLost, isStub, type ArchivedFact } from "../compaction.js";
 import { dynamicImport } from "../dynamic-import.js";
 import { FileFactArchive, MemoryFactArchive, type FactArchive } from "../persistence/fact-archive.js";
-import { SharedJsonFile, type SharedFileFs } from "../persistence/shared-json-file.js";
+import { SharedJsonFile } from "../persistence/shared-json-file.js";
 
 // Structural views of the @seanhogg/builderforce-memory surface we use, so this package
 // type-checks without a hard dependency on the runtime package.
@@ -262,7 +262,6 @@ interface SnapshotEntry {
     contentLost?: true;
 }
 
-type FsLike = SharedFileFs & { mkdirSync(path: string, opts: { recursive: boolean }): void };
 type PathLike = { dirname(p: string): string };
 
 /** Parse a snapshot's text into its durable entries, or null when unusable. */
@@ -457,10 +456,10 @@ export async function createLocalMemoryStoreBackend(opts: LocalBackendOptions = 
 
     // Disk-mirror requested. node:fs/path are loaded indirectly so a browser
     // bundle of this module never statically pulls in Node builtins.
-    const fs = (await dynamicImport("node:fs")) as FsLike;
+    const fs = (await dynamicImport("node:fs")) as typeof import("node:fs");
     const path = (await dynamicImport("node:path")) as PathLike;
     const dir = path.dirname(opts.persistFile);
-    if (dir && !fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    if (dir) await fs.promises.mkdir(dir, { recursive: true });
 
     // The archive sits beside the snapshot, OUTSIDE it: it must survive the snapshot
     // being rebuilt, rewritten by another process, or capped — see fact-archive.ts.

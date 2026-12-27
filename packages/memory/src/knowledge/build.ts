@@ -315,9 +315,18 @@ function closeEndpoints(g: GraphBuilder): void {
             const resolved = path === undefined ? undefined : byFolderExt.get(path);
             if (resolved !== undefined) to = resolved;
         }
-        const ends = [from, to].filter((end) => !g.nodes.has(end));
-        if (ends.some((end) => pathOfRef(end) === undefined)) { g.edges.delete(id); continue; }
-        for (const end of ends) {
+        const missingFrom = !g.nodes.has(from);
+        const missingTo = !g.nodes.has(to);
+        if (!missingFrom && !missingTo) {
+            if (to !== e.to) g.edges.set(id, { ...e, to });
+            continue;
+        }
+        if ((missingFrom && pathOfRef(from) === undefined) || (missingTo && pathOfRef(to) === undefined)) {
+            g.edges.delete(id);
+            continue;
+        }
+        for (const end of [from, to]) {
+            if (g.nodes.has(end)) continue;
             const path = pathOfRef(end)!;
             const other = g.nodes.get(end === from ? to : from);
             g.node({

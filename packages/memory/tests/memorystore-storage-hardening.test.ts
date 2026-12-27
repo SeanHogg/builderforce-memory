@@ -68,6 +68,26 @@ describe('storage errors keep the public SSMError contract', () => {
 });
 
 describe('sync journal', () => {
+    it('preserves overwrite order, revisions and acknowledgements across batch boundaries', async () => {
+        const store = new MemoryStore({ dbName: dbName(), sync: true, contextId: 'bulk' });
+        try {
+            const rows = Array.from({ length: 513 }, (_, i) => ({
+                key: 'k' + (i % 256), content: String(i), timestamp: i,
+            }));
+            await store.importAll(rows, 'overwrite');
+            const ops = (await store.pendingOps()).sort((a, b) => a.revision - b.revision);
+            expect(ops.map(op => op.timestamp)).toEqual(rows.map(row => row.timestamp));
+            expect(await store.recallAll()).toHaveLength(256);
+            expect(await store.recall('k0')).toMatchObject({ content: '512', pendingSync: true });
+            await store.markSynced(ops.slice(0, -1).map(op => op.opId));
+            expect(await store.pendingOps()).toEqual([ops[512]]);
+            expect((await store.recall('k0'))?.pendingSync).toBe(true);
+            expect((await store.recall('k1'))?.pendingSync).toBe(false);
+        } finally {
+            store.close();
+        }
+    });
+
     it('writes no journal rows when sync is off', async () => {
         const store = new MemoryStore({ dbName: dbName() });
         await store.remember('a', '1');

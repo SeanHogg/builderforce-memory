@@ -88,6 +88,21 @@ describe('FileTransaction — tables', () => {
         expect(await tx.get('facts', 'missing')).toBeUndefined();
     });
 
+    it('keeps position and tag lookups current after bulk and single deletes', async () => {
+        const tx = new FileTransaction(emptyDocument());
+        expect(await tx.get('facts', 'a')).toBeUndefined();
+        await tx.put('facts', fact('a', 'a', ['tag']));
+        expect(await tx.get('facts', 'a')).toMatchObject({ id: 'a' });
+        await tx.putMany('facts', ['b', 'c', 'd'].map(id => fact(id, id, ['tag'])));
+        expect(await tx.getByIndex('facts', FACT_TAG_INDEX, 'tag')).toHaveLength(4);
+        await tx.deleteMany('facts', ['a', 'c', 'missing']);
+        expect(await tx.getByIndex('facts', FACT_TAG_INDEX, 'tag')).toHaveLength(2);
+        expect(await tx.get('facts', 'd')).toMatchObject({ id: 'd' });
+        await tx.delete('facts', 'b');
+        await tx.put('facts', fact('d', 'new'));
+        expect(await tx.getAll('facts')).toEqual([fact('d', 'new')]);
+    });
+
     it('keys the journal by opId and tombstones by id', async () => {
         const doc = emptyDocument();
         const tx = new FileTransaction(doc);

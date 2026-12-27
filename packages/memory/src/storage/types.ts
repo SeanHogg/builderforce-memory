@@ -169,6 +169,9 @@ export interface StorageTransaction {
     count?(store: StorageStoreName): Promise<number>;
     put(store: StorageStoreName, value: unknown): Promise<void>;
     delete(store: StorageStoreName, id: string): Promise<void>;
+    /** Optional ordered operations within this same transaction. */
+    deleteMany?(store: Exclude<StorageStoreName, 'meta'>, ids: readonly string[]): Promise<void>;
+    putMany?(store: Exclude<StorageStoreName, 'meta'>, values: readonly unknown[]): Promise<void>;
     /**
      * Lookup via a named index. `undefined` means this store has no such index
      * (legacy schema, or an adapter that has not built it) — the caller MUST

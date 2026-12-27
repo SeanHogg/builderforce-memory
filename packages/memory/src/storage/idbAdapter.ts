@@ -92,6 +92,15 @@ function reqToPromise<R>(req: IDBRequest<R>): Promise<R> {
     });
 }
 
+// Queue a bounded number of requests before waiting. IndexedDB executes them
+// in submission order and aborts the transaction on any failed request.
+async function requestBatches<T>(items: readonly T[], submit: (item: T) => Promise<void>): Promise<void> {
+    const chunk = 64;
+    for (let i = 0; i < items.length; i += chunk) {
+        await Promise.all(items.slice(i, i + chunk).map(submit));
+    }
+}
+
 class IdbStorageTransaction implements StorageTransaction {
     constructor(private readonly _tx: IDBTransaction) {}
 
@@ -109,6 +118,13 @@ class IdbStorageTransaction implements StorageTransaction {
     }
     async delete(store: StorageStoreName, id: string): Promise<void> {
         await reqToPromise(this._tx.objectStore(store).delete(id));
+    }
+
+    deleteMany(store: StorageStoreName, ids: readonly string[]): Promise<void> {
+        return requestBatches(ids, id => this.delete(store, id));
+    }
+    putMany(store: StorageStoreName, values: readonly unknown[]): Promise<void> {
+        return requestBatches(values, value => this.put(store, value));
     }
 
     async getByIndex<T>(store: StorageStoreName, indexName: string, query: string): Promise<T[] | undefined> {

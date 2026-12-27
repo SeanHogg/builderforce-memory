@@ -137,9 +137,14 @@ export function leaveOneOutMahalanobisThreshold(
   const minVariance = opts.minVariance ?? DEFAULT_MIN_VARIANCE;
   const looRows = Math.min(rows.length, Math.max(1, opts.looRows ?? DEFAULT_LOO_ROWS));
   const distances: number[] = [];
-  for (let i = rows.length - looRows; i < rows.length; i++) {
-    const others = rows.filter((_, r) => r !== i);
+  // Shift the omitted position one row at a time. Keep fit order identical
+  // without allocating and filtering another full array for every sample.
+  const start = rows.length - looRows;
+  const others = rows.slice();
+  others.splice(start, 1);
+  for (let i = start; i < rows.length; i++) {
     distances.push(distanceOf(fitStandardized(others, d, minVariance), rows[i]!));
+    if (i + 1 < rows.length) others[i] = rows[i]!;
   }
   return Math.max(MIN_THRESHOLD, quantile(distances, opts.quantile ?? DEFAULT_QUANTILE));
 }

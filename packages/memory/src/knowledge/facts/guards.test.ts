@@ -113,6 +113,18 @@ describe('effectiveGuards: a mounted sub-router inherits the mounting app guards
         });
     });
 
+    it('shares preceding uses across mounts without leaking inline or same-order guards', () => {
+        const app = base({
+            mounts: [{ prefix: '/b', target: 'sub', order: 4 }, { prefix: '/a', target: 'sub', order: 2, guards: ['inline'] }],
+            uses: [{ path: '*', guards: ['later'], order: 2 }, { path: '*', guards: ['early'], order: 1 }],
+        });
+        const facts = base({ entryPoints: [route('GET /x', 1)] });
+        expect(guardsOf(effectiveGuards(app, [{ target: 'sub', path: 'sub.ts', facts }]))).toEqual({
+            'GET /a/x': ['early', 'inline'],
+            'GET /b/x': ['early', 'later'],
+        });
+    });
+
     it('a mounting use scoped below the prefix guards only the sub-routes under it', () => {
         const app = base({
             uses: [{ path: '/api/admin', guards: ['requireSuperadmin2'], order: 0 }],

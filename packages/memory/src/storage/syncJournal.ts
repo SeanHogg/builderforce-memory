@@ -7,7 +7,8 @@
  * outstanding work instead of growing with every write ever made.
  */
 
-import type { FactStoragePort, JournalEntry, StoredFactRecord, TombstoneRecord } from './types.js';
+import { deleteRows } from './factMutations.js';
+import type { StorageTransaction, FactStoragePort, JournalEntry, StoredFactRecord, TombstoneRecord } from './types.js';
 
 /** Journal entries not yet acknowledged by sync — the pending operation set. */
 export async function pendingOps(storage: FactStoragePort): Promise<JournalEntry[]> {
@@ -28,20 +29,21 @@ export async function markSynced(storage: FactStoragePort, opIds: string[]): Pro
     const acked = new Set(opIds);
     await storage.transact(['journal', 'facts', 'tombstones'], 'readwrite', async (tx) => {
         const journal = await tx.getAll<JournalEntry>('journal');
-        for (const entry of journal) {
-            if (entry.synced || acked.has(entry.opId)) await tx.delete('journal', entry.opId);
-        }
-        const facts = await tx.getAll<StoredFactRecord>('facts');
-        for (const record of facts) {
-            if (acked.has(record.opId) && record.pendingSync) {
-                await tx.put('facts', { ...record, pendingSync: false });
-            }
-        }
-        const tombstones = await tx.getAll<TombstoneRecord>('tombstones');
-        for (const tomb of tombstones) {
-            if (acked.has(tomb.opId) && tomb.pendingSync) {
-                await tx.put('tombstones', { ...tomb, pendingSync: false });
-            }
-        }
+        const remove: string[] = [];
+        for (const entry of journal) if (entry.synced || acked.has(entry.opId)) remove.push(entry.opId);
+        await deleteRows(tx, 'journal', remove);
+        await clearPending(tx, 'facts', acked);
+        await clearPending(tx, 'tombstones', acked);
     });
+}
+
+async function clearPending(tx: StorageTransaction, store: 'facts' | 'tombstones', acked: Set<string>): Promise<void> {
+    const rows = await tx.getAll<StoredFactRecord | TombstoneRecord>(store);
+    const changed: Array<StoredFactRecord | TombstoneRecord> = [];
+    for (const row of rows) {
+        if (row.pendingSync && acked.has(row.opId)) changed.push({ ...row, pendingSync: false });
+    }
+    if (!changed.length) return;
+    if (tx.putMany) return tx.putMany(store, changed);
+    for (const row of changed) await tx.put(store, row);
 }

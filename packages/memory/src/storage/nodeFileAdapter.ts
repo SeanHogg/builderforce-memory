@@ -145,7 +145,7 @@ export class NodeFileStorageAdapter implements FactStoragePort {
     private _loadFromDisk(): NodeFileDocument {
         const fs = this._fs;
         const dir = this._path.dirname(this._filePath);
-        if (dir && !fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        if (dir) fs.mkdirSync(dir, { recursive: true });
 
         const parsed = this._readDocument(this._filePath);
         if (parsed) return parsed;
@@ -163,7 +163,6 @@ export class NodeFileStorageAdapter implements FactStoragePort {
 
     private _readDocument(path: string): NodeFileDocument | null {
         const fs = this._fs;
-        if (!fs.existsSync(path)) return null;
         let raw: unknown;
         try {
             raw = JSON.parse(fs.readFileSync(path, 'utf8'));
@@ -192,18 +191,15 @@ export class NodeFileStorageAdapter implements FactStoragePort {
     /** Re-reads the document when another process rewrote the file. */
     private _refreshIfChanged(): void {
         const fs = this._fs;
-        if (!fs.existsSync(this._filePath)) {
-            // Deleted underneath us: an empty document is the truth now.
-            if (this._stamp) {
-                this._stamp = null;
-                this._doc = emptyDocument();
-            }
-            return;
-        }
         let st: { mtimeMs: number; size: number };
         try {
             st = fs.statSync(this._filePath);
         } catch {
+            // Distinguish deletion from a transient stat error only on the failure path.
+            if (this._stamp && !fs.existsSync(this._filePath)) {
+                this._stamp = null;
+                this._doc = emptyDocument();
+            }
             return;
         }
         if (this._stamp && st.mtimeMs === this._stamp.mtimeMs && st.size === this._stamp.size) return;

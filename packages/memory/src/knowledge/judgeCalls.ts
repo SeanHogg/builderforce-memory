@@ -111,6 +111,8 @@ export function applyAnswers(
 ): Array<{ ref: NodeRef; text: string }> {
     const claims: Array<{ ref: NodeRef; text: string }> = [];
     const anchor = { path: a.path, contentHash: a.fileHash };
+    // All answers in this batch refer to the same path and hash.
+    const anchored = new Set<string>();
     for (const { section, v } of answers) {
         a.batch.invalid += v.invalid;
         a.batch.judged += 1;
@@ -121,17 +123,22 @@ export function applyAnswers(
         const entityRefs = new Map<string, NodeRef>();
         for (const e of v.entities) {
             const key = entityKey(a.pack, e.name);
+            entityRefs.set(normalizeKey(e.name), key);
+            rel(section.ref, key, 'mentions');
+            if (anchored.has(key)) continue;
+            anchored.add(key);
             const prior = a.entities.get(key);
-            const anchors = [...(prior?.fileAnchors ?? []).filter((x) => x.path !== a.path), anchor]
-                .sort((x, y) => compareStr(x.path, y.path));
+            const anchors: StoredFact['fileAnchors'] = [anchor];
+            for (const existing of prior?.fileAnchors ?? []) {
+                if (existing.path !== a.path) anchors.push(existing);
+            }
+            anchors.sort((x, y) => compareStr(x.path, y.path));
             const fact: StoredFact = {
                 key, content: prior?.content ?? `${e.name} (${e.type})`, source: REVIEW_FACT_SOURCE,
                 importance: prior?.importance ?? 0.5, origin: prior?.origin ?? 'model', fileAnchors: anchors,
             };
             a.entities.set(key, fact);
             a.batch.fact(fact);
-            entityRefs.set(normalizeKey(e.name), key);
-            rel(section.ref, key, 'mentions');
         }
         for (const c of v.claims) {
             const key = `claim:${hashText([section.ref, c.subject, c.predicate, c.object].join('\u0000'))}`;

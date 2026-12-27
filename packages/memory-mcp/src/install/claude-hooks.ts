@@ -399,12 +399,12 @@ export function installClaudeCombo(opts: {
 
     // 1) Hook script.
     const hookDir = nodePath.dirname(paths.hookScript);
-    if (!fs.existsSync(hookDir)) fs.mkdirSync(hookDir, { recursive: true });
+    fs.mkdirSync(hookDir, { recursive: true });
     fs.writeFileSync(paths.hookScript, bfmemHookSource(memoryFile));
 
     // 2) Companion skill.
     const skillDir = nodePath.dirname(paths.companionSkill);
-    if (!fs.existsSync(skillDir)) fs.mkdirSync(skillDir, { recursive: true });
+    fs.mkdirSync(skillDir, { recursive: true });
     fs.writeFileSync(paths.companionSkill, companionSkillMd());
 
     // 3) Merge hooks into settings.json.
@@ -439,8 +439,6 @@ export function installClaudeCombo(opts: {
         if (!wasPresent) added.push(event);
     }
     settings.hooks = hooks;
-    const settingsDir = nodePath.dirname(paths.settingsFile);
-    if (!fs.existsSync(settingsDir)) fs.mkdirSync(settingsDir, { recursive: true });
     fs.writeFileSync(paths.settingsFile, `${JSON.stringify(settings, null, 2)}\n`);
 
     return { hookScript: paths.hookScript, addedHooks: added, settingsFile: paths.settingsFile };

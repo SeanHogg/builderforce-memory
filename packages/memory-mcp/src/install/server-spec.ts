@@ -61,20 +61,21 @@ export function migrateMemorySnapshot(
     legacy: string,
     log?: (line: string) => void,
 ): string {
-    const fileExists = (file: string): boolean => {
+    const fileStat = (file: string) => {
         const stat = fs.statSync(file, { throwIfNoEntry: false });
         if (stat && !stat.isFile()) throw new Error("Memory snapshot path is not a file: " + file);
-        return stat !== undefined;
+        return stat;
     };
 
     const parent = path.dirname(canonical);
     const legacyParent = path.dirname(legacy);
     const canonicalExperience = path.join(parent, "experience.json");
     const legacyExperience = path.join(legacyParent, "experience.json");
-    const canonicalExists = fileExists(canonical);
-    const importSnapshot = !canonicalExists && fileExists(legacy);
-    const importExperience = !fileExists(canonicalExperience) && fileExists(legacyExperience);
-    if (canonicalExists && log && fileExists(legacy) && fs.statSync(legacy).mtimeMs > fs.statSync(canonical).mtimeMs) {
+    const current = fileStat(canonical);
+    const prior = !current || log ? fileStat(legacy) : undefined;
+    const importSnapshot = !current && !!prior;
+    const importExperience = !fileStat(canonicalExperience) && !!fileStat(legacyExperience);
+    if (current && log && prior && prior.mtimeMs > current.mtimeMs) {
         log("[builderforce-memory] Using " + canonical + ". A newer legacy snapshot is available at " + legacy + ".");
     }
     if (!importSnapshot && !importExperience) return canonical;
@@ -90,7 +91,7 @@ export function migrateMemorySnapshot(
             fs.linkSync(from, to);
             return true;
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "EEXIST" && fileExists(to)) return false;
+            if ((error as NodeJS.ErrnoException).code === "EEXIST" && fileStat(to)) return false;
             throw error;
         }
     };
@@ -101,7 +102,7 @@ export function migrateMemorySnapshot(
         if (importSnapshot) {
             fs.copyFileSync(legacy, stagedSnapshot);
             const legacyArchive = archiveOf(legacy);
-            if (fileExists(legacyArchive) && !fileExists(canonical)) {
+            if (fileStat(legacyArchive) && !fileStat(canonical)) {
                 fs.copyFileSync(legacyArchive, stagedArchive);
                 publish(stagedArchive, archiveOf(canonical));
             }

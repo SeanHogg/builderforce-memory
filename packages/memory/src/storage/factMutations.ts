@@ -20,6 +20,12 @@ import type {
     TombstoneRecord,
 } from './types.js';
 
+export async function deleteRows(tx: StorageTransaction, store: Exclude<StorageStoreName, 'meta'>, ids: readonly string[]): Promise<void> {
+    if (!ids.length) return;
+    if (tx.deleteMany) return tx.deleteMany(store, ids);
+    for (const id of ids) await tx.delete(store, id);
+}
+
 export const COUNTERS_ID = 'counters';
 
 /** The stores a mutating unit of work spans. */

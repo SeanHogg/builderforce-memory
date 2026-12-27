@@ -6,7 +6,7 @@
  */
 
 import { WRITE_STORES, bumpOp, clearTombstone, journal, readCounters, writeCounters, type MutationContext } from './factMutations.js';
-import { scopedRecordId, type FactStoragePort, type MemoryScope, type StoredFactRecord } from './types.js';
+import { scopedRecordId, type FactStoragePort, type JournalEntry, type MemoryScope, type StoredFactRecord } from './types.js';
 
 export interface ImportResult {
     written: number;
@@ -30,6 +30,20 @@ export async function importInto(
         let counters = await readCounters(tx);
         let written = 0;
         let skipped = 0;
+        // An overwrite needs no read-before-write. Queue it on adapters that can
+        // apply ordered batches while retaining the same transaction and revision per row.
+        const batch = strategy === 'overwrite' && tx.putMany && tx.deleteMany ? [] as StoredFactRecord[] : undefined;
+        const flush = async (pending: StoredFactRecord[]) => {
+            await tx.putMany!('facts', pending);
+            await tx.deleteMany!('tombstones', pending.map(row => row.id));
+            if (ctx.syncEnabled) {
+                const ops = pending.map(({ opId, id, key, scope, revision, timestamp }): JournalEntry => ({
+                    opId, kind: 'remember', id, key, scope, revision, timestamp, synced: false,
+                }));
+                await tx.putMany!('journal', ops);
+            }
+            pending.length = 0;
+        };
         for (const incoming of records) {
             const id = scopedRecordId(scope, incoming.key);
             const existing = strategy === 'merge' ? await tx.get<StoredFactRecord>('facts', id) : undefined;
@@ -54,6 +68,12 @@ export async function importInto(
                 },
                 pendingSync : ctx.syncEnabled,
             };
+            written++;
+            if (batch) {
+                batch.push(record);
+                if (batch.length === 256) await flush(batch);
+                continue;
+            }
             await tx.put('facts', record);
             await clearTombstone(tx, id);
             await journal(tx, ctx, {
@@ -65,8 +85,8 @@ export async function importInto(
                 revision : counters.revision,
                 timestamp: record.timestamp,
             });
-            written++;
         }
+        if (batch?.length) await flush(batch);
         if (written > 0) await writeCounters(tx, counters);
         return { written, skipped, revision: written > 0 ? counters.revision : 0 };
     });

@@ -15,6 +15,7 @@ import { factsInScope } from './factQueries.js';
 import {
     WRITE_STORES,
     deleteWithTombstone,
+    deleteRows,
     readCounters,
     writeCounters,
     type MutationContext,
@@ -61,7 +62,7 @@ export async function evictForCap(
             .filter((r) => !r.pendingSync)
             .sort(evictionOrder(isExpired))
             .slice(0, Math.max(0, mine.length - maxEntries));
-        for (const v of victims) await tx.delete('facts', v.id);
+        await deleteRows(tx, 'facts', victims.map(v => v.id));
         return victims.map((v) => v.key);
     });
 }
