@@ -1,5 +1,9 @@
 # Changelog — @seanhogg/builderforce-memory-mcp
 
+## 2026.10.115
+
+- Use asynchronous file operations in server workflows while preserving synchronous host APIs.
+
 ## 2026.10.114
 
 - Uses memory 2026.10.113 for knowledge search during index updates. Bonsai remains the default embedding model.

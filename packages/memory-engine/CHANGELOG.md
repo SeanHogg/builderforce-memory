@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.10.69
+
+- Reuse sampling buffers and index token IDs during export.
+
 ## 2026.10.65
 
 - New light subpath `./ml/tasks/check-scheduler` (`CHECK_SCHEDULER_TASK`, `CHECK_SCHEDULER_MODEL_CARD`,

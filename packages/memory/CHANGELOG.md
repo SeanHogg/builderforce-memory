@@ -1,7 +1,8 @@
 # Changelog — @seanhogg/builderforce-memory
 
-## Unreleased
+## 2026.10.115
 
+- Batch fact storage operations and reduce repeated scans during retrieval and knowledge indexing.
 - Import `MemoryStore` from `@seanhogg/builderforce-memory/memory` to load only the store and its dependencies. The local MCP backend now uses this entry point.
 
 ## 2026.10.114
