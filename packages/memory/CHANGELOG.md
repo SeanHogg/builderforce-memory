@@ -1,5 +1,10 @@
 # Changelog — @seanhogg/builderforce-memory
 
+## 2026.10.116
+
+- Reduce memory use during similarity searches by streaming candidates and tracking duplicate pairs with compact bucket ranks.
+- Bound cache eviction work, remove cancelled model requests directly from the queue, and improve file lock handoff on Windows.
+
 ## 2026.10.115
 
 - Batch fact storage operations and reduce repeated scans during retrieval and knowledge indexing.

@@ -1,5 +1,9 @@
 # Changelog — @seanhogg/builderforce-memory-mcp
 
+## 2026.10.116
+
+- Load and save embedding caches asynchronously.
+
 ## 2026.10.115
 
 - Use asynchronous file operations in server workflows while preserving synchronous host APIs.

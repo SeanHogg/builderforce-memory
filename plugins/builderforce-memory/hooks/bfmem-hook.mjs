@@ -61,7 +61,6 @@ const FILE = process.env["BUILDERFORCE_MEMORY_FILE"] || (function runSync(steps)
             throw error;
         }
     }
-    ;
     try {
         // Stage complete files in the destination filesystem. Link publishes each
         // file atomically with no replacement if another process imported first.
