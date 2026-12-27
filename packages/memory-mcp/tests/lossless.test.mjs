@@ -17,6 +17,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { loadEvermindPackage, readEvermindVersion } from "../dist/model/evermind-package.js";
 import {
   buildMemoryTools,
   createLocalMemoryStoreBackend,
@@ -46,6 +47,45 @@ const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const toolOf = (tools, name) => tools.find((t) => t.name === name);
 const textOf = (res) => res.content[0].text;
 const quiet = () => {};
+
+test("version reads stop at the manifest and model loads pass exactly the file bytes", async (t) => {
+  const dir = tempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "sample.evermind");
+  const bytes = Buffer.from([4, 1, 2, 3, 99, 100]);
+  const engine = {
+    PACKAGE_HEADER_BYTES: 1,
+    BPETokenizer: class { loadFromSpec(spec) { this.vocab = spec.vocab; } },
+    EvermindModelPackage: {
+      manifestEnd: header => new Uint8Array(header)[0],
+      readManifest(prefix) {
+        assert.deepEqual(Buffer.from(prefix), bytes.subarray(0, 4));
+        return { version: "7" };
+      },
+      fromBlob(blob) {
+        assert.deepEqual(Buffer.from(blob), bytes);
+        return { manifest: { modelType: "evermind-lm" } };
+      },
+    },
+  };
+  fs.writeFileSync(file, bytes);
+  fs.writeFileSync(file + ".tokenizer.json", JSON.stringify({ vocab: { a: 1 }, merges: [] }));
+  assert.equal(await readEvermindVersion(file, engine), "7");
+  assert.deepEqual((await loadEvermindPackage(file, undefined, engine))?.codec.vocab, { a: 1 });
+  fs.truncateSync(file, 2);
+  assert.equal(await readEvermindVersion(file, engine), null);
+  fs.unlinkSync(file);
+  assert.equal(await loadEvermindPackage(file, undefined, engine), null);
+});
+
+test("restore checks the full normalized pointer within each prefix group", () => {
+  const targets = ["alpha", "beta", "too"].map(key => ({
+    key, stub: "[absorbed→Evermind v2] " + (key === "too" ? key : "shared start " + key),
+  }));
+  const plan = planRestore([{ content: "Shared  START beta details" }, { content: "too short" }], targets);
+  assert.deepEqual(plan.matches.map(m => m.key), ["beta"]);
+  assert.equal(plan.unmatched, 1);
+});
 
 const FIRST = "The gateway mints tenant JWTs from the workspace key.";
 const LONG = [FIRST, "", "Every adapter converts money to cents at its own edge before the ledger."].join("\n");

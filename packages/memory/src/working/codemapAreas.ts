@@ -53,9 +53,10 @@ export function consolidatedArea(key: string): string | undefined {
   return key.startsWith(CONSOLIDATED_KEY_PREFIX) ? key.slice(CONSOLIDATED_KEY_PREFIX.length) : undefined;
 }
 
-/** True when `area` and `dir` are the same directory or one contains the other. */
-function overlaps(area: string, dir: string): boolean {
-  return area === dir || dir.startsWith(`${area}/`) || area.startsWith(`${dir}/`);
+/** Directory prefixes at slash boundaries, including the directory itself. */
+function* prefixes(dir: string): Iterable<string> {
+  for (let i = 0; i < dir.length; i++) if (dir[i] === '/') yield dir.slice(0, i);
+  yield dir;
 }
 
 /** The `codemap:` facts whose area overlaps a named area, most specific first, capped. */
@@ -65,12 +66,19 @@ export function consolidatedFactsFor<F extends { key: string }>(
   max: number = MAX_RECALLED_MAPS,
 ): F[] {
   if (areas.length === 0) return [];
+  const requested = new Set(areas);
+  const ancestors = new Set<string>();
+  for (const dir of requested) for (const prefix of prefixes(dir)) ancestors.add(prefix);
   const scored: Array<{ fact: F; depth: number }> = [];
   const seen = new Set<string>();
   for (const fact of facts) {
     const area = consolidatedArea(fact.key);
     if (area === undefined || seen.has(fact.key)) continue;
-    if (!areas.some((d) => overlaps(area, d))) continue;
+    if (!ancestors.has(area)) {
+      let inside = false;
+      for (const prefix of prefixes(area)) if (requested.has(prefix)) { inside = true; break; }
+      if (!inside) continue;
+    }
     seen.add(fact.key);
     scored.push({ fact, depth: area.split('/').length });
   }

@@ -40,8 +40,10 @@ function wordSet(text: string): Set<string> {
  * The measure B7 folds repeated narration by (see {@link isRepeatedNarration}).
  */
 export function wordOverlap(a: string, b: string): number {
-  const sa = wordSet(a);
-  const sb = wordSet(b);
+  return overlapOf(wordSet(a), wordSet(b));
+}
+
+function overlapOf(sa: Set<string>, sb: Set<string>): number {
   if (sa.size === 0 || sb.size === 0) return 0;
   let intersection = 0;
   for (const w of sa) if (sb.has(w)) intersection += 1;
@@ -97,5 +99,16 @@ export function leadSentenceOverlap(a: string, b: string): number {
  * earlier kept sentence is below {@link LEAD_SENTENCE_OVERLAP}. What a folded narration keeps.
  */
 export function newNarrationSentences(text: string, earlierKept: readonly string[]): string[] {
-  return splitSentences(text).filter((s) => earlierKept.every((k) => wordOverlap(s, k) < LEAD_SENTENCE_OVERLAP));
+  const sentences = splitSentences(text);
+  if (!sentences.length || !earlierKept.length) return sentences;
+  // Tokenize each earlier sentence at most once, and only if a comparison reaches it.
+  const prior: Set<string>[] = [];
+  return sentences.filter((s) => {
+    const words = wordSet(s);
+    for (let i = 0; i < earlierKept.length; i++) {
+      const other = prior[i] ??= wordSet(earlierKept[i]!);
+      if (overlapOf(words, other) >= LEAD_SENTENCE_OVERLAP) return false;
+    }
+    return true;
+  });
 }

@@ -187,6 +187,8 @@ export class CachedTextEmbedder implements PersistentTextEmbedder {
     }
 
     private put(text: string, vec: Float32Array): void {
+        // Concurrent misses for the same text can finish after it has been inserted.
+        this.cache.delete(text);
         if (this.cache.size >= this.maxEntries) {
             const lru = this.cache.keys().next().value;
             if (lru !== undefined) this.cache.delete(lru);
@@ -216,7 +218,7 @@ export class CachedTextEmbedder implements PersistentTextEmbedder {
      * model's — it is dropped whole rather than mixed in.
      */
     private hydrate(): void {
-        if (!this.file || !this.fs.existsSync(this.file)) return;
+        if (!this.file) return;
         let parsed: VectorCacheFile;
         try {
             parsed = JSON.parse(this.fs.readFileSync(this.file, "utf8")) as VectorCacheFile;
@@ -224,10 +226,17 @@ export class CachedTextEmbedder implements PersistentTextEmbedder {
             return;
         }
         if (!parsed || parsed.fingerprint !== this.fingerprint || !Array.isArray(parsed.vectors)) return;
-        for (const row of parsed.vectors) {
+        // The file may come from a process with a larger cap. Select the newest
+        // valid entries before allocating typed arrays, then restore LRU order.
+        const newest = new Map<string, number[]>();
+        for (let i = parsed.vectors.length - 1; i >= 0 && newest.size < this.maxEntries; i--) {
+            const row = parsed.vectors[i];
             if (!Array.isArray(row) || typeof row[0] !== "string" || !Array.isArray(row[1])) continue;
-            if (row[1].length !== this.dimensions) continue;
-            this.cache.set(row[0], Float32Array.from(row[1]));
+            if (row[1].length !== this.dimensions || newest.has(row[0])) continue;
+            newest.set(row[0], row[1]);
+        }
+        for (const key of [...newest.keys()].reverse()) {
+            this.cache.set(key, Float32Array.from(newest.get(key)!));
         }
     }
 }

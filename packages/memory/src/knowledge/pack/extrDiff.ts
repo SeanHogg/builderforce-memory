@@ -93,15 +93,23 @@ export function applyEntryDiff(prior: Extracted, diff: ExtrEntryDiff): Extracted
     };
 }
 
+// Keep the first prior entry for each source, matching the original lookup order.
+function bySource(prior: readonly Extracted[]): Map<string, Extracted> {
+    const entries = new Map<string, Extracted>();
+    for (const entry of prior) if (!entries.has(entry.sourceRef)) entries.set(entry.sourceRef, entry);
+    return entries;
+}
+
 /**
  * The entries of `next` as diffs against the entries of `prior` with the same `sourceRef`, or undefined
  * when any entry has no usable prior (then the hash is sent whole). A diff only pays when it is smaller:
  * the caller compares sizes if it cares; this decides only what is possible.
  */
 export function diffEntries(prior: readonly Extracted[], next: readonly Extracted[]): ExtrEntryDiff[] | undefined {
+    const entries = bySource(prior);
     const out: ExtrEntryDiff[] = [];
     for (const n of next) {
-        const p = prior.find((x) => x.sourceRef === n.sourceRef);
+        const p = entries.get(n.sourceRef);
         const d = p && diffEntry(p, n);
         if (!d) return undefined;
         out.push(d);
@@ -111,8 +119,9 @@ export function diffEntries(prior: readonly Extracted[], next: readonly Extracte
 
 /** Rebuilds a hash's entries from its diffs and the prior hash's entries; throws when a prior entry is missing or a diff is malformed. */
 export function applyEntryDiffs(prior: readonly Extracted[], diffs: readonly ExtrEntryDiff[]): Extracted[] {
+    const entries = bySource(prior);
     return diffs.map((d) => {
-        const p = prior.find((x) => x.sourceRef === d.sourceRef);
+        const p = entries.get(d.sourceRef);
         if (!p) throw new Error(`no prior extraction for ${d.sourceRef}`);
         return applyEntryDiff(p, d);
     });

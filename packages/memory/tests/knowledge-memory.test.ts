@@ -177,6 +177,17 @@ describe('createKnowledgeMemory (knowledgeMemory.ts)', () => {
     expect(mem.get('pinned')).toBeDefined();
   });
 
+  it('applies age before capacity and counts protected documents toward capacity', async () => {
+    const mem = createKnowledgeMemory({ embedder: fakeEmbedder(), now: () => 1000 });
+    await mem.ingest({ id: 'pinned', text: 'protected', kind: 'approved', updatedAt: 0 });
+    await mem.ingest({ id: 'b', text: 'second', updatedAt: 900 });
+    await mem.ingest({ id: 'a', text: 'first', updatedAt: 900 });
+    await mem.ingest({ id: 'old', text: 'expired', updatedAt: 1 });
+    expect(await mem.compact({ maxAgeMs: 100, maxDocuments: 2 })).toEqual(['old', 'a']);
+    expect(mem.get('pinned')).toBeDefined();
+    expect(mem.get('b')).toBeDefined();
+  });
+
   it('compact() trims to maxDocuments oldest-first among non-protected kinds', async () => {
     const mem = createKnowledgeMemory({ embedder: fakeEmbedder(), now: () => 1000 });
     await mem.ingest({ id: 'd1', text: 'one', updatedAt: 1 });

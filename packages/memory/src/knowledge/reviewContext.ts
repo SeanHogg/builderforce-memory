@@ -100,10 +100,11 @@ export async function openReview(args: ReviewArgs): Promise<ReviewContext> {
     // Files with no stored body: assets the manifest names (queued so their node is written, no read) and the ones a replica asked to re-check (queued; this review stores their body or asset node).
     const asked = (await store.recheckHashes?.()) ?? [];
     // ONE bulk fetch of the extract cache for the whole run instead of a round trip per file: the files this run extracts and the ones the backfill looks up.
-    const preChanged = detail.files.filter((f) => f.changed && (!args.only || args.only.includes(f.path)));
+    const only = args.only && new Set(args.only);
+    const preChanged = detail.files.filter((f) => f.changed && (!only || only.has(f.path)));
     const preload = [...new Set([...preChanged.map((f) => f.hash), ...backfillCandidates(detail, asked)])];
     if (preload.length > 0) await store.preloadExtracted?.(preload);
-    await backfillNoExtract({ store, detail, asked, only: args.only, signal });
+    await backfillNoExtract({ store, detail, asked, only, signal });
     // A re-check request is answered only when the work it asked for is done: the body stored, the binary recorded, or the failure recorded.
     const askedSet = new Set(asked);
     // Claims awaiting comparison: those a previous run could not compare, then this run's.

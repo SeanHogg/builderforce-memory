@@ -38,18 +38,27 @@ export interface KaplanMeierResult {
 
 /** Kaplan–Meier product-limit estimator on (time, event) rows; censored rows have event = 0. */
 export function kaplanMeier(rows: readonly { time: number; event: 0 | 1 }[]): KaplanMeierResult {
-    const times = [...new Set(rows.map((r) => r.time))].sort((a, b) => a - b);
+    const counts = new Map<number, { total: number; events: number }>();
+    for (const { time, event } of rows) {
+        let group = counts.get(time);
+        if (!group) counts.set(time, group = { total: 0, events: 0 });
+        group.total++;
+        group.events += event;
+    }
+    const times = [...counts.keys()].sort((a, b) => a - b);
+    let atRisk = rows.length;
     let survival = 1;
     let greenwood = 0;
     const curve: Array<{ time: number; survival: number }> = [];
     for (const t of times) {
-        const atRisk = rows.filter((r) => r.time >= t).length;
-        const events = rows.filter((r) => r.time === t && r.event === 1).length;
+        const { total, events } = counts.get(t)!;
         if (atRisk > 0 && events > 0) {
             survival *= 1 - events / atRisk;
             if (atRisk - events > 0) greenwood += events / (atRisk * (atRisk - events));
         }
         curve.push({ time: t, survival });
+        // Censored rows at t are still at risk for events at t.
+        atRisk -= total;
     }
     return { survival, variance: survival * survival * greenwood, curve };
 }

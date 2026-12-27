@@ -221,6 +221,13 @@ describe("estimators", () => {
         expect(lincolnPetersenEstimate(20, 15, 5)).toEqual({ estimate: 60 });
     });
 
+    it("keeps tied censorings at risk until all events at that time are counted", () => {
+        const km = kaplanMeier([
+            { time: 3, event: 1 }, { time: 1, event: 0 }, { time: 1, event: 1 }, { time: 1, event: 1 },
+        ]);
+        expect(km.curve).toEqual([{ time: 1, survival: 0.5 }, { time: 3, survival: 0 }]);
+    });
+
     it("kaplan-meier drops at event times and honors censoring", () => {
         const km = kaplanMeier([
             { time: 1, event: 1 },

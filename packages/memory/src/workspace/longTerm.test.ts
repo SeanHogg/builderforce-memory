@@ -150,6 +150,25 @@ describe('promoteToLongTerm', () => {
 });
 
 describe('readLongTermAreas / writeLongTermAreas', () => {
+  it('bounds parallel reads and keeps filename order for equal keys', async () => {
+    const fs = memFs();
+    const titles = Array.from({ length: 19 }, (_, i) => String(i).padStart(2, '0'));
+    for (const title of [...titles].reverse()) {
+      fs.files.set(`memory/long-term/${title}.md`, renderLongTermArea(area({ map: title })));
+    }
+    const read = fs.readText;
+    let active = 0, peak = 0;
+    fs.readText = async (path) => {
+      peak = Math.max(peak, ++active);
+      const text = await read(path);
+      active--;
+      return text;
+    };
+    expect((await readLongTermAreas(fs)).map(a => a.map)).toEqual(titles);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(8);
+  });
+
   it('writes one file per area, reads them back sorted, and skips non-long-term files', async () => {
     const fs = memFs({ 'memory/long-term/README.md': '# hello' });
     const b = area({ key: 'codemap:b', area: 'b' });

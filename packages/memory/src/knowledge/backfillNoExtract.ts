@@ -33,7 +33,7 @@ export function backfillCandidates(detail: PlanDetail, asked: readonly string[])
     return [...new Set([...assets, ...asked])];
 }
 
-export async function backfillNoExtract(args: { store: KnowledgeStore; detail: PlanDetail; asked: readonly string[]; only?: readonly string[] | undefined; signal?: AbortSignal | undefined }): Promise<BackfillResult> {
+export async function backfillNoExtract(args: { store: KnowledgeStore; detail: PlanDetail; asked: readonly string[]; only?: ReadonlySet<string> | undefined; signal?: AbortSignal | undefined }): Promise<BackfillResult> {
     const { store, detail, signal } = args;
     const asked = new Set(args.asked);
     const out: BackfillResult = { recorded: 0, queued: [] };
@@ -46,7 +46,7 @@ export async function backfillNoExtract(args: { store: KnowledgeStore; detail: P
         if (!prior || (await store.getExtracted(prior)) !== undefined) continue;
         if (prior === f.hash) {
             // The manifest holds the asset at its current bytes but the store holds no body for it: the review writes its node.
-            if (!f.changed && (!args.only || args.only.includes(f.path))) { f.changed = true; out.queued.push(f.path); }
+            if (!f.changed && (!args.only || args.only.has(f.path))) { f.changed = true; out.queued.push(f.path); }
         } else {
             await putNoExtract(store, prior); // an older hash of the path: nothing more will be extracted under it
             out.recorded += 1;
@@ -55,8 +55,17 @@ export async function backfillNoExtract(args: { store: KnowledgeStore; detail: P
     if (asked.size === 0) return out;
 
     const skippedHashes = new Set(detail.plan.skipped.map((s) => detail.prior.get(s.path)).filter((h): h is string => !!h));
-    const planned = new Map<string, typeof detail.files>();
-    for (const f of detail.files) planned.set(f.hash, [...(planned.get(f.hash) ?? []), f]);
+    // Only requested hashes need a bucket. Keep empty buckets for changed files:
+    // a planned hash must not be settled as skipped before this review stores it.
+    const planned = new Map<string, { todo: typeof detail.files; selected: boolean }>();
+    for (const f of detail.files) {
+        if (!asked.has(f.hash)) continue;
+        let group = planned.get(f.hash);
+        if (!group) planned.set(f.hash, group = { todo: [], selected: !args.only });
+        if (f.changed || detail.prior.get(f.path) !== f.hash) continue;
+        group.todo.push(f);
+        if (args.only?.has(f.path)) group.selected = true;
+    }
     const done = new Set<string>();
     for (const hash of asked) {
         if (signal?.aborted) break;
@@ -68,13 +77,11 @@ export async function backfillNoExtract(args: { store: KnowledgeStore; detail: P
             done.add(hash);
             continue;
         }
-        const todo = files.filter((f) => !f.changed && detail.prior.get(f.path) === f.hash);
-        if (todo.length === 0) continue; // a changed file is handled by this review, which clears the request once its work is done (`settledRecheck`)
-        // Pass 2 works only on `only`: a file it will not process is not queued here, and its hash stays asked for the run that will.
-        if (args.only && !todo.some((t) => args.only!.includes(t.path))) continue;
+        // One selected path queues all unchanged siblings sharing its hash.
+        if (!files.selected) continue;
         // The review decides what the file is (text → its body, a NUL → its asset node, an unreadable file → its one failure path) and stores
         // it; the request is asked for until then (see `settledRecheck`). No read here: a file found binary needs a node, not a bare `[]`.
-        for (const t of todo) { t.changed = true; out.queued.push(t.path); }
+        for (const t of files.todo) { t.changed = true; out.queued.push(t.path); }
     }
     if (done.size > 0 && !signal?.aborted) await store.clearRecheck?.([...done]);
     return out;

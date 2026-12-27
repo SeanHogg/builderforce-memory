@@ -56,7 +56,7 @@ export function bayesianOnlineChangePoint(
     let growth: number[] = [1];
     let sums: number[] = [0]; // sums[r] = Σ of observations inside a run of length r
     const changePointProbabilities: number[] = [];
-    let currentRunLength = -1;
+
     for (let t = 0; t < values.length; t++) {
         const x = values[t]!;
         const predProbs = growth.map((g, r) => g * gaussianPredictive(x, sums[r]!, r));
@@ -72,9 +72,18 @@ export function bayesianOnlineChangePoint(
         growth = next;
         sums = nextSums;
         const norm = growth.reduce((a, b) => a + b, 0) || 1e-300;
-        growth = growth.map((g) => g / norm);
+        for (let r = 0; r < growth.length; r++) growth[r] = growth[r]! / norm;
         changePointProbabilities.push(growth[0]!);
-        currentRunLength = growth.indexOf(Math.max(...growth));
+    }
+    // Only the final distribution is queried. Keep the first maximum on ties.
+    let currentRunLength = -1;
+    if (values.length) {
+        let best = -Infinity;
+        for (let r = 0; r < growth.length; r++) {
+            const p = growth[r]!;
+            if (Number.isNaN(p)) { currentRunLength = -1; break; }
+            if (currentRunLength < 0 || p > best) { best = p; currentRunLength = r; }
+        }
     }
     return { currentRunLength, changePointProbabilities };
 }

@@ -186,6 +186,24 @@ test("a corrupt cache file is ignored rather than fatal", async () => {
   assert.equal(inner.calls(), 1);
 });
 
+test("a smaller cache reloads only the newest valid vectors in LRU order", async () => {
+  const cacheFile = path.join(tmpdir("smaller"), "vectors.json");
+  fs.writeFileSync(cacheFile, JSON.stringify({
+    fingerprint: "fp-1", dimensions: 3,
+    vectors: [["old", [3, 1, 0]], ["middle", [6, 1, 0]], ["bad", [0]], ["new", [3, 1, 0]]],
+  }));
+  const inner = countingEmbedder();
+  const e = new CachedTextEmbedder(inner, fs, { cacheFile, maxEntries: 2 });
+  await e.embed("old");
+  assert.equal(inner.calls(), 1);
+  await e.embed("new");
+  assert.equal(inner.calls(), 1);
+  await e.embed("middle");
+  assert.equal(inner.calls(), 2);
+  e.flush();
+  assert.deepEqual(JSON.parse(fs.readFileSync(cacheFile, "utf8")).vectors.map(([key]) => key), ["new", "middle"]);
+});
+
 test("the cache is bounded — the least-recently-used vector is evicted", async () => {
   const inner = countingEmbedder();
   const e = new CachedTextEmbedder(inner, fs, { maxEntries: 2, flushDelayMs: 0 });

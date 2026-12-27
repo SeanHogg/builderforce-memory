@@ -27,6 +27,7 @@ export type SharedFileFs = {
     copyFileSync?(from: string, to: string): void;
     existsSync(path: string): boolean;
     statSync(path: string): { mtimeMs: number; size: number };
+    statSync(path: string, options: { throwIfNoEntry: false }): { mtimeMs: number; size: number } | undefined;
 };
 
 /** Identity of the file as this process last left it. */
@@ -94,10 +95,10 @@ export class SharedJsonFile {
      * taking two paths). Null when unchanged, absent or unreadable.
      */
     readIfChanged(): ChangedFile | null {
-        if (!this.fs.existsSync(this.path)) return null;
-        let st: { mtimeMs: number; size: number };
+        let st: { mtimeMs: number; size: number } | undefined;
         try {
-            st = this.fs.statSync(this.path);
+            st = this.fs.statSync(this.path, { throwIfNoEntry: false });
+            if (!st) return null;
         } catch {
             return null;
         }

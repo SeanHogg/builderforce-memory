@@ -84,6 +84,38 @@ export interface RowState {
 /** The marks swapped out by {@link RowDelta.take}. */
 export interface TakenRows { readonly marks: Marks; readonly empty: boolean }
 
+// Keep temporary storage proportional to the changed scopes, even for a large host.
+function scopesByRoot(scopes: ScopeRecord[], marks: Marks['scopes']): Map<string, ScopeRecord> {
+    const rows = new Map<string, ScopeRecord>();
+    if (!marks.size) return rows;
+    const needed = new Set<string>();
+    for (const { key, del } of marks.values()) if (!del) needed.add(key[0]!);
+    for (const row of scopes) {
+        if (!needed.size) break;
+        if (needed.delete(row.rootId)) rows.set(row.rootId, row);
+    }
+    return rows;
+}
+
+function overlayScopes(old: ScopeRecord[], onto: ScopeRecord[], marks: Marks['scopes']): void {
+    if (!marks.size) return;
+    const source = scopesByRoot(old, marks);
+    const remove = new Set<string>();
+    const append: ScopeRecord[] = [];
+    for (const { key, del } of marks.values()) {
+        const id = key[0]!;
+        const row = source.get(id);
+        if (!del && !row) continue; // A missing upsert must not remove a host row.
+        remove.add(id);
+        if (!del && row) append.push(row);
+    }
+    // Preserve the host array and untouched order, then append upserts in mark order.
+    let write = 0;
+    for (const row of onto) if (!remove.delete(row.rootId)) onto[write++] = row;
+    onto.length = write;
+    for (const row of append) onto.push(row);
+}
+
 export class RowDelta {
     private cur: Marks = fresh();
     private inflight: Marks | undefined;
@@ -122,8 +154,9 @@ export class RowDelta {
             upserts: { scopes: [], facts: [], relations: [], extracted: [], recheck: [] },
             deletes: { scopes: [], facts: [], relations: [], extracted: [], recheck: [] },
         };
+        const scopes = scopesByRoot(s.scopes, taken.marks.scopes);
         for (const { key, del } of taken.marks.scopes.values()) {
-            const v = s.scopes.find((x) => x.rootId === key[0]);
+            const v = scopes.get(key[0]!);
             if (del) out.deletes.scopes.push(key[0]!); else if (v) out.upserts.scopes.push(v);
         }
         for (const { key, del } of taken.marks.facts.values()) {
@@ -152,13 +185,7 @@ export class RowDelta {
     overlay(old: RowState, onto: RowState): void {
         for (const marks of [this.inflight, this.cur]) {
             if (!marks) continue;
-            for (const { key, del } of marks.scopes.values()) {
-                const at = onto.scopes.findIndex((x) => x.rootId === key[0]);
-                const v = del ? undefined : old.scopes.find((x) => x.rootId === key[0]);
-                if (!del && !v) continue; // an upsert whose row is gone from memory is skipped, as in toChange
-                if (at >= 0) onto.scopes.splice(at, 1);
-                if (v) onto.scopes.push(v);
-            }
+            overlayScopes(old.scopes, onto.scopes, marks.scopes);
             for (const { key, del } of marks.facts.values()) {
                 const v = old.facts.get(key[0]!)?.get(key[1]!);
                 if (del) onto.facts.get(key[0]!)?.delete(key[1]!); else if (v) rowsOf(onto.facts, key[0]!).set(key[1]!, v);

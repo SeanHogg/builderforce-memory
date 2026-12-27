@@ -32,8 +32,8 @@ export async function importInto(
         let skipped = 0;
         for (const incoming of records) {
             const id = scopedRecordId(scope, incoming.key);
-            const existing = await tx.get<StoredFactRecord>('facts', id);
-            if (strategy === 'merge' && existing && existing.timestamp >= incoming.timestamp) {
+            const existing = strategy === 'merge' ? await tx.get<StoredFactRecord>('facts', id) : undefined;
+            if (existing && existing.timestamp >= incoming.timestamp) {
                 skipped++;
                 continue;
             }

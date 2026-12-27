@@ -19,6 +19,26 @@ function memory(): RowMemory {
 }
 
 describe('RowDelta', () => {
+    it('keeps host order and appends surviving upserts in mark order across batches', () => {
+        const d = new RowDelta();
+        const old = new RowMemory();
+        const host = new RowMemory();
+        old.scopes = ['a', 'c', 'd'].map(rootId => ({ rootId, title: 'mine', packs: [] }));
+        host.scopes = ['a', 'b', 'c', 'z'].map(rootId => ({ rootId, title: 'host', packs: [] }));
+        const original = host.scopes;
+        d.mark('scopes', ['c']);
+        d.mark('scopes', ['a']);
+        const batch = d.take();
+        expect(d.toChange(batch, old).upserts.scopes.map(x => x.rootId)).toEqual(['c', 'a']);
+        d.mark('scopes', ['c'], true);
+        d.mark('scopes', ['d']);
+        d.mark('scopes', ['b']); // missing in memory
+        d.overlay(old, host);
+        expect(host.scopes).toBe(original);
+        expect(host.scopes.map(x => x.rootId)).toEqual(['b', 'z', 'a', 'd']);
+        expect(host.scopes.map(x => x.title)).toEqual(['host', 'host', 'mine', 'mine']);
+    });
+
     it('an upsert after a delete is an upsert, a delete after an upsert is a delete (last mark wins)', () => {
         const d = new RowDelta();
         const m = memory();

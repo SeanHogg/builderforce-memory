@@ -115,7 +115,8 @@ function optionalSuffixCovers(pat: string[], segs: string[], start: number, matc
         if (i === pat.length - 1 && !param && part.endsWith('*')) {
             if (part === '*') return true;
             const stem = part.slice(0, -1);
-            return [...offsets].some((offset) => segs[offset]?.startsWith(stem));
+            for (const offset of offsets) if (segs[offset]?.startsWith(stem)) return true;
+            return false;
         }
         const next = new Set<number>();
         const optional = param && part.endsWith('?');
@@ -221,16 +222,22 @@ export function effectiveGuards(fileFacts: FileFacts, resolvedMounts: readonly R
             const entry = effectiveEntry(fr, ep, uses);
             if (entry) out.push(entry);
         }
+        if (!f.mounts?.length) return;
         const local = routersOf(f);
-        for (const m of f.mounts ?? []) {
+        const chainFiles = fr.file === '' || fr.chainFiles.includes(fr.file) ? fr.chainFiles : [...fr.chainFiles, fr.file];
+        const parentUses = [...fr.inherited];
+        let nextUse = 0;
+        // Canonical mounts and uses are ordered by registration. Scope each use once.
+        for (const m of f.mounts) {
             if (routerOf(m) !== fr.router) continue;
             const prefix = joinRoutePath(fr.prefix, m.prefix);
             const targets = mountTargets(fr, m, local);
             if (targets.length === 0) { unresolved++; continue; }
             if (fr.depth >= maxDepth) { truncated += targets.length; continue; }
-            const inherited = [...fr.inherited, ...uses.filter((u) => u.order < m.order).map((u) => scoped(u, fr.prefix))];
-            if (m.guards?.length) inherited.push(everything(prefix, m.guards, false));
-            const chainFiles = fr.file === '' || fr.chainFiles.includes(fr.file) ? fr.chainFiles : [...fr.chainFiles, fr.file];
+            while (nextUse < uses.length && uses[nextUse]!.order < m.order) {
+                parentUses.push(scoped(uses[nextUse++]!, fr.prefix));
+            }
+            const inherited = m.guards?.length ? [...parentUses, everything(prefix, m.guards, false)] : parentUses;
             for (const r of targets) {
                 const sub = canonicalFileFacts(r.facts);
                 for (const router of r.router !== undefined ? [r.router] : rootRoutersOf(sub)) {

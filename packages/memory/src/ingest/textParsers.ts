@@ -28,9 +28,9 @@ export const markdownParser: DocumentParser = {
         const flush = () => {
             // Leading blank lines go, but the first line keeps its indentation: an indented
             // code block opening a section must still be recognisable as code.
-            const text = buffer.join('\n').replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+            const text = buffer.join('\n').trimEnd();
             buffer = [];
-            if (!text.trim()) return;
+            if (!text) return;
             const metadata: MetadataRecord = {};
             if (path.length) {
                 metadata['headingPath'] = path.join(' › ');
@@ -51,6 +51,7 @@ export const markdownParser: DocumentParser = {
                 path.length = depth;
                 continue;
             }
+            if (buffer.length === 0 && /^[ \t]*\r?$/.test(line)) continue;
             buffer.push(line);
         }
         flush();

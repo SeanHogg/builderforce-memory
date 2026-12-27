@@ -58,7 +58,9 @@ function* cardsInOrder(g: KnowledgeGraph): Generator<IndexDoc> {
     const ctx = cardCtxOf(g);
     for (const n of g.nodes) {
         const { text, keys } = cardOf(n, ctx);
-        const uniqueKeys = [...new Set(keys.filter(Boolean))].sort(compareStr);
+        const distinct = new Set(keys);
+        distinct.delete('');
+        const uniqueKeys = [...distinct].sort(compareStr);
         yield { id: n.ref, text, ...(uniqueKeys.length ? { keys: uniqueKeys } : {}), hash: hashDocText(text) };
     }
 }

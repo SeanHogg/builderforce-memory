@@ -102,8 +102,10 @@ export const MIN_POINTER_CHARS = 12;
 
 /** Decide which record restores which stub. */
 export function planRestore(records: RestoreRecord[], targets: RestoreTarget[]): RestorePlan {
-    const byKey = new Map(targets.map((t) => [t.key, t]));
-    const pointers = targets.map((t) => ({ key: t.key, pointer: norm(stubPointer(t.stub)) }));
+    const byKey = new Set(targets.map((t) => t.key));
+    // Keyed exports need no text index. On the first fallback group pointers by
+    // their required prefix, retaining target order for ambiguous matches.
+    let pointers: Map<string, Array<{ key: string; pointer: string }>> | undefined;
     const matched = new Map<string, RestoreMatch>();
     const ambiguous = new Set<string>();
     let unmatched = 0;
@@ -114,7 +116,19 @@ export function planRestore(records: RestoreRecord[], targets: RestoreTarget[]):
             continue;
         }
         const head = norm(firstLine(r.content, 100_000));
-        const hits = pointers.filter((p) => p.pointer.length >= MIN_POINTER_CHARS && head.startsWith(p.pointer));
+        if (!pointers) {
+            pointers = new Map();
+            for (const target of targets) {
+                const pointer = norm(stubPointer(target.stub));
+                if (pointer.length < MIN_POINTER_CHARS) continue;
+                const prefix = pointer.slice(0, MIN_POINTER_CHARS);
+                let group = pointers.get(prefix);
+                if (!group) pointers.set(prefix, group = []);
+                group.push({ key: target.key, pointer });
+            }
+        }
+        const candidates = pointers.get(head.slice(0, MIN_POINTER_CHARS));
+        const hits = candidates?.filter((p) => head.startsWith(p.pointer)) ?? [];
         if (hits.length === 1) {
             const key = hits[0]!.key;
             if (!matched.has(key)) matched.set(key, { key, content: r.content, via: "text" });

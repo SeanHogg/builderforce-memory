@@ -25,6 +25,7 @@ export function globToRegExp(glob: string): RegExp {
     const cached = globCache.get(glob);
     if (cached) return cached;
     let re = '';
+    let noClosingBrace = false;
     for (let i = 0; i < glob.length; i++) {
         const ch = glob[i]!;
         // A backslash makes the next character literal (`copy\*` is the folder named `copy*`), as in `.gitignore`.
@@ -36,9 +37,9 @@ export function globToRegExp(glob: string): RegExp {
                 i += slashAfter ? 2 : 1;
             } else re += '[^/]*';
         } else if (ch === '?') re += '[^/]';
-        else if (ch === '{') {
+        else if (ch === '{' && !noClosingBrace) {
             const close = glob.indexOf('}', i);
-            if (close < 0) { re += '\\{'; continue; }
+            if (close < 0) { noClosingBrace = true; re += '\\{'; continue; }
             re += `(?:${glob.slice(i + 1, close).split(',').map(escapeRe).join('|')})`;
             i = close;
         } else re += escapeRe(ch);

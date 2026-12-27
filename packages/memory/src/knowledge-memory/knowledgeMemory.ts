@@ -177,17 +177,18 @@ export function createKnowledgeMemory(options: KnowledgeMemoryOptions): Knowledg
         const now = policy.now ?? clock();
         const keep = new Set(policy.keepKinds ?? ['approved']);
         const removed: string[] = [];
-        const candidates = [...catalog.docs()].filter((d) => !keep.has(d.kind));
-        if (policy.maxAgeMs !== undefined) {
-            for (const d of candidates) if (now - d.updatedAt > policy.maxAgeMs) removed.push(d.id);
+        const candidates: StoredKnowledgeDoc[] = [];
+        for (const d of catalog.docs()) {
+            if (keep.has(d.kind)) continue;
+            if (policy.maxAgeMs !== undefined && now - d.updatedAt > policy.maxAgeMs) removed.push(d.id);
+            else if (policy.maxDocuments !== undefined) candidates.push(d);
         }
         if (policy.maxDocuments !== undefined) {
             const over = catalog.documentCount - removed.length - policy.maxDocuments;
             if (over > 0) {
-                const rest = candidates
-                    .filter((d) => !removed.includes(d.id))
-                    .sort((a, b) => a.updatedAt - b.updatedAt || (a.id < b.id ? -1 : 1));
-                removed.push(...rest.slice(0, over).map((d) => d.id));
+                candidates.sort((a, b) => a.updatedAt - b.updatedAt || (a.id < b.id ? -1 : 1));
+                const count = Math.min(candidates.length, Math.floor(over));
+                for (let i = 0; i < count; i++) removed.push(candidates[i]!.id);
             }
         }
         return removed;

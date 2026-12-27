@@ -473,7 +473,8 @@ export async function createLocalMemoryStoreBackend(opts: LocalBackendOptions = 
     // Facts compacted before archiving existed are stubs whose text is gone. Every
     // read flags them `contentLost` (and so does the next snapshot); say so once at
     // boot so the loss is visible, with the way back.
-    const lost = await persisted.lostKeys();
+    // We just hydrated this snapshot. Check its contents without polling disk a second time.
+    const lost = await backend.lostKeys();
     if (lost.length > 0) {
         log(
             `[builderforce-memory] ${lost.length} memory(ies) are compaction stubs with no archived original ` +

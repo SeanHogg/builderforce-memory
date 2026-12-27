@@ -296,11 +296,13 @@ export function coChangeRecallAtK(
     let sum = 0, cases = 0, skipped = 0;
     for (const c of kept.slice(kept.length - held)) {
         if (c.refs.length < 2) continue;
+        const members = new Set(c.refs);
         for (const a of c.refs) {
             const predicted = model.get(a);
             if (!predicted || predicted.length === 0) { skipped += 1; continue; }
-            const others = new Set(c.refs.filter((r) => r !== a));
-            sum += predicted.filter((p) => others.has(p.ref)).length / others.size;
+            let hits = 0;
+            for (const p of predicted) if (p.ref !== a && members.has(p.ref)) hits++;
+            sum += hits / (members.size - 1);
             cases += 1;
         }
     }
@@ -333,9 +335,12 @@ export function applyCoChangeHidden(nodes: Iterable<KNode>, edges: Iterable<KEdg
         if (n.kind !== 'file' || !n.badges) continue;
         const value = n.badges[COCHANGE_BADGE];
         const near = explained.get(n.ref);
-        const hidden = value === undefined
-            ? 0
-            : decodeCoChange(value).filter((p) => p.ref !== n.ref && all.has(p.ref) && !near?.has(p.ref)).length;
+        let hidden = 0;
+        if (value !== undefined) {
+            for (const p of decodeCoChange(value)) {
+                if (p.ref !== n.ref && all.has(p.ref) && !near?.has(p.ref)) hidden++;
+            }
+        }
         const badges = { ...n.badges };
         if (hidden > 0) badges[COCHANGE_HIDDEN_BADGE] = hidden;
         else delete badges[COCHANGE_HIDDEN_BADGE];

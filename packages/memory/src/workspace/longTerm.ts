@@ -130,17 +130,26 @@ export function promoteToLongTerm(existing: readonly LongTermArea[], input: Prom
   }
 
   const fresh = new Map<string, LongTermFact[]>();
+  const seen = new Map<string, Set<string>>();
   for (const f of input.facts ?? []) {
     const text = oneLine(f.text);
     if (!text) continue;
     const key = consolidatedKey(f.area?.trim() || CONSOLIDATED_ROOT_AREA);
-    const have = new Set([...current(key).facts, ...(fresh.get(key) ?? [])].map((x) => oneLine(x.text).toLowerCase()));
-    if (have.has(text.toLowerCase())) continue;
-    fresh.set(key, [{ text, at: input.at }, ...(fresh.get(key) ?? [])]);
+    let have = seen.get(key);
+    if (!have) {
+      have = new Set(current(key).facts.map((x) => oneLine(x.text).toLowerCase()));
+      seen.set(key, have);
+    }
+    const normalized = text.toLowerCase();
+    if (have.has(normalized)) continue;
+    have.add(normalized);
+    let added = fresh.get(key);
+    if (!added) fresh.set(key, added = []);
+    added.push({ text, at: input.at });
   }
   for (const [key, added] of fresh) {
     const prior = current(key);
-    areas.set(key, { ...prior, facts: [...added, ...prior.facts].slice(0, MAX_LONG_TERM_FACTS), updatedAt: input.at });
+    areas.set(key, { ...prior, facts: [...added.slice(-MAX_LONG_TERM_FACTS).reverse(), ...prior.facts].slice(0, MAX_LONG_TERM_FACTS), updatedAt: input.at });
     touched.add(key);
   }
   return [...touched].sort().map((k) => areas.get(k)!);
@@ -149,10 +158,15 @@ export function promoteToLongTerm(existing: readonly LongTermArea[], input: Prom
 /** Every long-term area on disk, sorted by key. Files that are not long-term files are ignored. */
 export async function readLongTermAreas(fs: WorkspaceFs): Promise<LongTermArea[]> {
   const out: LongTermArea[] = [];
-  for (const name of (await fs.list(MEMORY_LONG_TERM_DIR)).filter((n) => n.endsWith('.md')).sort()) {
-    const text = await fs.readText(`${MEMORY_LONG_TERM_DIR}/${name}`);
-    const area = text === null ? null : parseLongTermArea(text);
-    if (area) out.push(area);
+  const names = (await fs.list(MEMORY_LONG_TERM_DIR)).filter((n) => n.endsWith('.md')).sort();
+  // Bound outstanding reads and keep the filename order for equal area keys.
+  const batchSize = 8;
+  for (let i = 0; i < names.length; i += batchSize) {
+    const texts = await Promise.all(names.slice(i, i + batchSize).map((name) => fs.readText(`${MEMORY_LONG_TERM_DIR}/${name}`)));
+    for (const text of texts) {
+      const area = text === null ? null : parseLongTermArea(text);
+      if (area) out.push(area);
+    }
   }
   return out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }

@@ -75,17 +75,17 @@ function messageTokens(m: HandoffMessage): number {
 function callsAnswered(msgs: readonly HandoffMessage[]): Map<number, NamedToolCall> {
   const byId = new Map<string, NamedToolCall>();
   const answered = new Map<number, NamedToolCall>();
-  let unanswered: NamedToolCall[] = [];
+  let unanswered = new Set<NamedToolCall>();
   msgs.forEach((m, i) => {
     if (m.role === 'assistant') {
-      unanswered = callsOf(m).slice();
+      unanswered = new Set(callsOf(m));
       for (const call of unanswered) if (typeof call.id === 'string' && call.id.length > 0) byId.set(call.id, call);
       return;
     }
     if (m.role !== 'tool') return;
-    const call = (m.tool_call_id ? byId.get(m.tool_call_id) : undefined) ?? unanswered[0];
+    const call = (m.tool_call_id ? byId.get(m.tool_call_id) : undefined) ?? unanswered.values().next().value;
     if (!call) return;
-    unanswered = unanswered.filter((c) => c !== call);
+    unanswered.delete(call);
     answered.set(i, call);
   });
   return answered;

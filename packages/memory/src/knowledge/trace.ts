@@ -82,13 +82,14 @@ export function traceGraph(g: KnowledgeGraph, from: NodeRef, opts: TraceOptions 
     if (partition.has(from)) walk(from, 0);
 
     const laneOf: Record<string, string> = {};
-    const lanes: string[] = [];
+    const laneNames = new Set<string>();
     for (const ref of [from, ...steps.flatMap((s) => [s.from, s.to])]) {
         if (ref in laneOf) continue;
         const lane = partition.get(ref) ?? UNPARTITIONED_LANE;
         laneOf[ref] = lane;
-        if (!lanes.includes(lane)) lanes.push(lane);
+        laneNames.add(lane);
     }
+    const lanes = [...laneNames];
     if (opts.registry) {
         const reg = opts.registry;
         // Partitions in the registry's order, then communities by numeric id, then everything else by name.

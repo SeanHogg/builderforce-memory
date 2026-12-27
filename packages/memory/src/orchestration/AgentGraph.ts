@@ -86,6 +86,7 @@ export interface RunOptions {
 export class AgentGraph<S extends GraphState = GraphState> {
     private readonly _nodes = new Map<string, NodeEntry<S>>();
     private readonly _edges: EdgeEntry<S>[] = [];
+    private readonly _outgoing = new Map<string, EdgeEntry<S>[]>();
     private readonly _channels: ChannelSpecs<S>;
     private readonly _recursionLimit: number;
     private readonly _interruptBefore: Set<string>;
@@ -155,7 +156,11 @@ export class AgentGraph<S extends GraphState = GraphState> {
         if (!this._entry) throw new Error('Graph has no entry point: call setEntryPoint() or addEdge(START, …).');
         if (!this._nodes.has(this._entry)) throw new Error(`Entry point "${this._entry}" is not a node.`);
 
+        this._outgoing.clear();
         for (const edge of this._edges) {
+            const edges = this._outgoing.get(edge.from);
+            if (edges) edges.push(edge);
+            else this._outgoing.set(edge.from, [edge]);
             if (edge.from !== START && !this._nodes.has(edge.from)) {
                 throw new Error(`Edge source "${edge.from}" is not a node.`);
             }
@@ -170,8 +175,7 @@ export class AgentGraph<S extends GraphState = GraphState> {
         }
 
         for (const name of this._nodes.keys()) {
-            const hasOutgoing = this._edges.some((e) => e.from === name);
-            if (!hasOutgoing) {
+            if (!this._outgoing.has(name)) {
                 throw new Error(`Node "${name}" has no outgoing edge; add one to END if it is terminal.`);
             }
         }
@@ -372,7 +376,7 @@ export class AgentGraph<S extends GraphState = GraphState> {
     private async _nextFrontier(from: string[], state: S, step: number): Promise<string[]> {
         const next = new Set<string>();
         for (const node of from) {
-            for (const edge of this._edges.filter((e) => e.from === node)) {
+            for (const edge of this._outgoing.get(node) ?? []) {
                 if (edge.to) {
                     if (edge.to !== END) next.add(edge.to);
                     continue;

@@ -133,9 +133,11 @@ export async function runRecallBenchmark(
     if (systems.length === 0) throw new Error('recall benchmark needs at least one system');
     const k = opts.k ?? DEFAULT_RECALL_K;
     if (!Number.isInteger(k) || k < 1) throw new Error(`recall benchmark k must be a positive integer, got ${k}`);
-    const names = systems.map((s) => s.name);
-    const dup = names.find((n, i) => names.indexOf(n) !== i);
-    if (dup !== undefined) throw new Error(`recall benchmark system names must be unique; "${dup}" appears twice`);
+    const names = new Set<string>();
+    for (const { name } of systems) {
+        if (names.has(name)) throw new Error(`recall benchmark system names must be unique; "${name}" appears twice`);
+        names.add(name);
+    }
 
     const ctx: RunContext = {
         k,

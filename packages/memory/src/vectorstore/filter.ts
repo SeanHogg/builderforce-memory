@@ -82,8 +82,11 @@ export function matchesFilter(metadata: MetadataRecord, filter?: MetadataFilter)
         case 'anyOf': {
             const actual = metadata[filter.field];
             if (actual === undefined || actual === null) return false;
-            const held = Array.isArray(actual) ? actual : [actual];
-            return held.some((h) => filter.values.some((v) => scalarEquals(h, v)));
+            if (!Array.isArray(actual)) return filter.values.some(v => scalarEquals(actual, v));
+            if (!actual.length || !filter.values.length) return false;
+            // Array-valued metadata contains strings. Preserve strict scalar equality.
+            const held = new Set(actual);
+            return filter.values.some(v => typeof v === 'string' && held.has(v));
         }
         case 'contains': {
             const actual = metadata[filter.field];

@@ -54,6 +54,16 @@ describe('manifestTree', () => {
 });
 
 describe('within-file diff', () => {
+    it('uses the first prior extraction per source and preserves requested order', () => {
+        const g = gen(5);
+        const a = extractionOf(g, 'src/a.ts', 'a'.repeat(64), ['src/x.ts'], 4, false);
+        const b = extractionOf(g, 'src/b.ts', 'b'.repeat(64), ['src/x.ts'], 4, false);
+        const prior = [a, b, { ...a, nodes: [] }];
+        const diffs = diffEntries(prior, [b, a])!;
+        expect(diffs[1]!.nodes.add).toEqual([]);
+        expect(applyEntryDiffs(prior, diffs)).toEqual([b, a]);
+    });
+
     it('adding one function sends that node and its edges, not the file extraction, and reapplies exactly', async () => {
         const g = gen(5);
         const targets = Array.from({ length: 12 }, (_, i) => `src/t${i}.ts`);

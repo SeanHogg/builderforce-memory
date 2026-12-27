@@ -49,11 +49,13 @@ export interface LoadedEvermind {
     fs: ModelFs;
 }
 
-type PrefixFs = {
-    openSync(path: string, flags: "r"): number;
-    readSync(fd: number, buffer: Uint8Array, offset: number, length: number, position: number): number;
-    closeSync(fd: number): void;
-};
+async function readExactly(file: import("node:fs/promises").FileHandle, bytes: Uint8Array, offset = 0): Promise<void> {
+    while (offset < bytes.length) {
+        const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+        if (!bytesRead) throw new Error("Truncated Evermind package");
+        offset += bytesRead;
+    }
+}
 
 /**
  * The version in a `.evermind` file's manifest, reading only the header and manifest —
@@ -62,23 +64,25 @@ type PrefixFs = {
  * modification time of the one it replaces). Null when there is no readable package.
  */
 export async function readEvermindVersion(modelFile: string, injected?: Partial<PackageEngine>): Promise<string | null> {
-    let fd: number | undefined;
-    const fs = (await dynamicImport("node:fs")) as PrefixFs;
     try {
         const engine = injected ?? ((await dynamicImport("@seanhogg/builderforce-memory-engine")) as Partial<PackageEngine>);
         if (!engine?.EvermindModelPackage || !engine.PACKAGE_HEADER_BYTES) return null;
-        fd = fs.openSync(modelFile, "r");
-        const read = (n: number) => {
-            const buf = new Uint8Array(n);
-            const got = fs.readSync(fd!, buf, 0, n, 0);
-            return buf.buffer.slice(0, got) as ArrayBuffer;
-        };
-        const end = engine.EvermindModelPackage.manifestEnd(read(engine.PACKAGE_HEADER_BYTES));
-        return engine.EvermindModelPackage.readManifest(read(end)).version ?? "0";
+        const fs = (await dynamicImport("node:fs/promises")) as typeof import("node:fs/promises");
+        const file = await fs.open(modelFile, "r");
+        try {
+            const header = new Uint8Array(engine.PACKAGE_HEADER_BYTES);
+            await readExactly(file, header);
+            const end = engine.EvermindModelPackage.manifestEnd(header.buffer);
+            if (end < header.length || end > (await file.stat()).size) return null;
+            const prefix = new Uint8Array(end);
+            prefix.set(header);
+            await readExactly(file, prefix, header.length);
+            return engine.EvermindModelPackage.readManifest(prefix.buffer).version ?? "0";
+        } finally {
+            await file.close();
+        }
     } catch {
         return null;
-    } finally {
-        if (fd !== undefined) fs.closeSync(fd);
     }
 }
 
@@ -86,8 +90,8 @@ export async function readEvermindVersion(modelFile: string, injected?: Partial<
  * Load the tokenizer spec from `file`, accepting either `BPETokenizer.toObject()`
  * output or a Hugging Face `tokenizer.json`.
  */
-function loadCodec(engine: PackageEngine, fs: ModelFs, file: string): TextCodec {
-    const spec = JSON.parse(fs.readFileSync(file, "utf8")) as { vocab?: unknown; merges?: unknown };
+function loadCodec(engine: PackageEngine, text: string): TextCodec {
+    const spec = JSON.parse(text) as { vocab?: unknown; merges?: unknown };
     const tok = new engine.BPETokenizer();
     if (spec.vocab && spec.merges) tok.loadFromSpec(spec);
     else tok.loadHuggingFace(spec);
@@ -112,19 +116,20 @@ export async function loadEvermindPackage(
         const engine = injected ?? ((await dynamicImport("@seanhogg/builderforce-memory-engine")) as Partial<PackageEngine>);
         if (!engine?.EvermindModelPackage || !engine.BPETokenizer) return null;
 
-        const fs = (await dynamicImport("node:fs")) as ModelFs;
-        if (!fs.existsSync(modelFile)) return null;
-
-        const bytes = fs.readFileSync(modelFile);
-        const blob = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+        const fs = (await dynamicImport("node:fs")) as typeof import("node:fs");
+        const bytes = await fs.promises.readFile(modelFile);
+        // Large files usually own their backing buffer. A pooled slice must still be isolated.
+        const blob = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+            ? bytes.buffer
+            : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
         const pkg = engine.EvermindModelPackage.fromBlob(blob);
         if (pkg.manifest.modelType !== "evermind-lm") return null;
 
         const embedded = pkg.loadTokenizer?.() ?? null;
         if (embedded) return { pkg, codec: embedded, fs };
         const file = tokenizerFile ?? `${modelFile}.tokenizer.json`;
-        if (!fs.existsSync(file)) return null;
-        return { pkg, codec: loadCodec(engine as PackageEngine, fs, file), fs };
+        const text = await fs.promises.readFile(file, "utf8");
+        return { pkg, codec: loadCodec(engine as PackageEngine, text), fs };
     } catch {
         return null;
     }
