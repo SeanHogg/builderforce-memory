@@ -165,6 +165,8 @@ export interface MetaCounters {
 export interface StorageTransaction {
     get<T>(store: StorageStoreName, id: string): Promise<T | undefined>;
     getAll<T>(store: StorageStoreName): Promise<T[]>;
+    /** Total rows across all scopes, without materializing records. */
+    count?(store: StorageStoreName): Promise<number>;
     put(store: StorageStoreName, value: unknown): Promise<void>;
     delete(store: StorageStoreName, id: string): Promise<void>;
     /**

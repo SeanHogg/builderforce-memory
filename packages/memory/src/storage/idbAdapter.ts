@@ -98,6 +98,9 @@ class IdbStorageTransaction implements StorageTransaction {
     async get<T>(store: StorageStoreName, id: string): Promise<T | undefined> {
         return reqToPromise(this._tx.objectStore(store).get(id) as IDBRequest<T | undefined>);
     }
+    async count(store: StorageStoreName): Promise<number> {
+        return reqToPromise(this._tx.objectStore(store).count());
+    }
     async getAll<T>(store: StorageStoreName): Promise<T[]> {
         return reqToPromise(this._tx.objectStore(store).getAll() as IDBRequest<T[]>);
     }

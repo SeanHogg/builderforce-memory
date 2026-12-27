@@ -114,6 +114,7 @@ class DeterministicKnowledgeIndex implements KnowledgeIndex {
     }
 
     private _changed(): void {
+        this._state.verifiedExact = undefined;
         this._digest = null;
         this._changes++;
     }

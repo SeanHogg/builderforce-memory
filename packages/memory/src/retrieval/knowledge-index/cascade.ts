@@ -20,7 +20,7 @@ import { compareDenseHits, compareHits } from '../order.js';
 import type { CooperativeBudget } from '../../knowledge/cooperative.js';
 import { cosineSimilarity } from '../../similarity/index.js';
 import type { EmbedderPort, IndexHit, IndexTier } from './types.js';
-import { availableTiers, graphNode, type Compacted, type DocEntry, type IndexState } from './state.js';
+import { denseReady, graphNode, type Compacted, type DocEntry, type IndexState } from './state.js';
 import type { EmbeddingCache } from './embeddings.js';
 import { dotInt8, quantize } from './quantize.js';
 import { searchGraph } from './traverse.js';
@@ -90,6 +90,7 @@ export async function denseCandidates(ctx: SearchContext, qv: Float32Array, n: n
             ? (await scanCodes(state, c, qc, n, budget)).map((hit) => c.ids[hit.node]!).filter((id) => state.docs.has(id))
             : await graphCandidates(ctx, c, qc, n);
         for (const id of ids) out.add(id);
+        if (state.verifiedExact === c) return [...out];
     }
     const pending: Array<{ id: string; score: number }> = [];
     for (const doc of state.docs.values()) {
@@ -119,21 +120,21 @@ export async function cascadeSearch(ctx: SearchContext, q: string, opts: SearchO
     const { state } = ctx;
     const k = Math.max(0, opts.k ?? 10);
     if (k === 0 || state.docs.size === 0) return [];
-    const available = availableTiers(state, ctx.embedder);
-    const run = new Set((opts.tiers ?? available).filter((t) => available.includes(t)));
-
-    const exact: IndexHit[] = run.has('exact')
+    // Exact and lexical are always available. A complete key match needs no embedder check.
+    const exact: IndexHit[] = !opts.tiers || opts.tiers.includes('exact')
         ? exactIds(state, q).map((id) => ({ id, score: 1, tier: 'exact' as const }))
         : [];
-    if (exact.length >= k) return exact.slice(0, k);
+    if (exact.length >= k) return exact.length === k ? exact : exact.slice(0, k);
+    const useLexical = !opts.tiers || opts.tiers.includes('lexical');
+    const useDense = (!opts.tiers || opts.tiers.includes('dense')) && denseReady(state, ctx.embedder);
     const exactSet = new Set(exact.map((h) => h.id));
 
     const n = Math.max(k, k * state.params.rerankFactor);
-    if (opts.budget && run.has('lexical')) await state.lexical.build(opts.budget);
-    const lexical = run.has('lexical')
+    if (opts.budget && useLexical) await state.lexical.build(opts.budget);
+    const lexical = useLexical
         ? state.lexical.search(q, n + exact.length).filter((h) => !exactSet.has(h.id)).map((h) => h.id)
         : [];
-    const dense = run.has('dense')
+    const dense = useDense
         ? (await denseRank(ctx, q, n + exact.length, opts.budget)).filter((h) => !exactSet.has(h.id)).map((h) => h.id)
         : [];
 

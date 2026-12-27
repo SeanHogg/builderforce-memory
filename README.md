@@ -258,6 +258,7 @@ Read the review before depending on any single guarantee in the report at produc
 pnpm install          # links workspace packages; memory-engine auto-builds via prepare
 pnpm build            # builds memory-engine, then memory (order matters — runtime needs core's .d.ts)
 pnpm test             # full suite across engine (jest) + runtime (jest, incl. cognition) + mcp (node:test)
+pnpm bench:startup    # after pnpm build, measure local MCP backend startup with synthetic facts
 pnpm lint
 ```
 

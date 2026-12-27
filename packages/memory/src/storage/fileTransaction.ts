@@ -58,6 +58,10 @@ export class FileTransaction implements StorageTransaction {
         const f = this._idField(store);
         return this._table(store).find((r) => r[f] === id) as T | undefined;
     }
+    async count(store: StorageStoreName): Promise<number> {
+        if (store === 'meta') return this._doc.meta ? 1 : 0;
+        return this._table(store).length;
+    }
     async getAll<T>(store: StorageStoreName): Promise<T[]> {
         if (store === 'meta') return (this._doc.meta ? [this._doc.meta] : []) as unknown as T[];
         return this._table(store).slice() as unknown as T[];

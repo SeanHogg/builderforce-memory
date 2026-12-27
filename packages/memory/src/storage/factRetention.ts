@@ -46,8 +46,13 @@ export async function evictForCap(
     maxEntries: number,
     isExpired: IsExpired,
 ): Promise<string[]> {
-    const count = await storage.transact(['facts'], 'readonly', async (tx) => (await factsInScope(tx, scope)).length);
-    if (count <= maxEntries) return [];
+    const withinCap = await storage.transact(['facts'], 'readonly', async (tx) => {
+        // The whole table bounds every partition. Avoid cloning all facts on
+        // every write during snapshot replay when even the table fits.
+        if (tx.count && await tx.count('facts') <= maxEntries) return true;
+        return (await factsInScope(tx, scope)).length <= maxEntries;
+    });
+    if (withinCap) return [];
     return storage.transact(['facts'], 'readwrite', async (tx) => {
         // Re-read inside the write: another writer may have changed the set.
         const mine = await factsInScope(tx, scope);

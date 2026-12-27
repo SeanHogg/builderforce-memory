@@ -45,6 +45,10 @@ describe('FileTransaction — the meta singleton', () => {
         expect(await tx.get('meta', 'counters')).toBe(doc.meta);
         expect(await tx.get('meta', 'something-else')).toBeUndefined();
         expect(await tx.getAll('meta')).toEqual([doc.meta]);
+        expect(await tx.count('meta')).toBe(1);
+        expect(await tx.count('facts')).toBe(0);
+        await tx.put('facts', fact('a', 'a'));
+        expect(await tx.count('facts')).toBe(1);
     });
 
     it('a document with no meta record reads as empty', async () => {
@@ -52,6 +56,7 @@ describe('FileTransaction — the meta singleton', () => {
         const tx = new FileTransaction(doc);
         expect(await tx.get('meta', 'counters')).toBeUndefined();
         expect(await tx.getAll('meta')).toEqual([]);
+        expect(await tx.count('meta')).toBe(0);
     });
 
     it('put replaces the singleton; delete resets it only when the key matches', async () => {

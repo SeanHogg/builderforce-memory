@@ -419,7 +419,7 @@ class DiskPersistedBackend implements MemoryBackend {
 export async function createLocalMemoryStoreBackend(opts: LocalBackendOptions = {}): Promise<MemoryBackend> {
     const memoryMod =
         (opts.memory as { MemoryStore: new (o: unknown) => MemoryStoreLike } | undefined) ??
-        ((await dynamicImport("@seanhogg/builderforce-memory")) as { MemoryStore: new (o: unknown) => MemoryStoreLike });
+        ((await dynamicImport("@seanhogg/builderforce-memory/memory")) as { MemoryStore: new (o: unknown) => MemoryStoreLike });
     const { MemoryStore } = memoryMod;
 
     // IndexedDB shim for Node. In the browser the global is used automatically.

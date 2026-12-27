@@ -7,6 +7,15 @@ import { codeTokenize, createKnowledgeIndex, loadKnowledgeIndex } from '../src/r
 import { LexicalIndex } from '../src/retrieval/knowledge-index/lexical.js';
 import { deserializeState } from '../src/retrieval/knowledge-index/serialize.js';
 
+it('bounded lexical results equal the full ranking sliced through ties', () => {
+    const index = new LexicalIndex();
+    for (let i = 100; i >= 0; i--) index.set(String(i), 'term '.repeat(1 + i % 5) + 'other');
+    const full = index.search('term');
+    for (const n of [0, 1, 3, 10, 50, 100, 101, 200]) {
+        expect(index.search('term', n)).toEqual(full.slice(0, n));
+    }
+});
+
 /** The pre-optimisation implementation, inlined as the oracle. */
 function oldSplitCamel(word: string): string[] {
     return word

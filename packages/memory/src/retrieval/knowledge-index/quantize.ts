@@ -76,12 +76,13 @@ export function quantize(v: ArrayLike<number>, scale: number): Int8Array {
  * float product a step, and the same integer up to 133,000 dimensions (2^31 / 127²).
  */
 export function dotInt8(a: Int8Array, b: Int8Array): number {
-    const n = Math.min(a.length, b.length);
+    const n = a.length < b.length ? a.length : b.length;
     const whole = n - (n % 4);
     let dot = 0;
     let i = 0;
     for (; i < whole; i += 4) {
-        dot = (dot + Math.imul(a[i]!, b[i]!) + Math.imul(a[i + 1]!, b[i + 1]!) + Math.imul(a[i + 2]!, b[i + 2]!) + Math.imul(a[i + 3]!, b[i + 3]!)) | 0;
+        // Individual int8 products are exact. Only the accumulator needs int32 coercion.
+        dot = (dot + a[i]! * b[i]! + a[i + 1]! * b[i + 1]! + a[i + 2]! * b[i + 2]! + a[i + 3]! * b[i + 3]!) | 0;
     }
     for (; i < n; i++) dot += a[i]! * b[i]!;
     return dot;

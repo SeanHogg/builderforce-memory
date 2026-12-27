@@ -13,6 +13,28 @@ const freshStore = (opts: Record<string, unknown> = {}) =>
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 describe('EVM-7 size cap', () => {
+    it('does not read every fact on each write up to and including the cap', async () => {
+        const store = freshStore({ maxEntries: 20 });
+        const reads = jest.spyOn(IDBObjectStore.prototype, 'getAll');
+        try {
+            for (let i = 0; i < 20; i++) await store.remember(String(i), 'test');
+            expect(reads).not.toHaveBeenCalled();
+        } finally {
+            reads.mockRestore();
+        }
+    });
+
+    it('enforces caps independently when the table spans multiple scopes', async () => {
+        const dbName = `shared-cap-${_db++}`;
+        const a = freshStore({ dbName, maxEntries: 1, scope: { project: 'a' } });
+        const b = freshStore({ dbName, maxEntries: 1, scope: { project: 'b' } });
+        await a.remember('first', 'a');
+        await b.remember('second', 'b', { importance: 0.1 });
+        await b.remember('third', 'b', { importance: 0.9 });
+        expect((await a.recallAll()).map(e => e.key)).toEqual(['first']);
+        expect((await b.recallAll()).map(e => e.key)).toEqual(['third']);
+    });
+
     it('evicts down to maxEntries, keeping the highest-importance facts', async () => {
         const store = freshStore({ maxEntries: 3 });
         await store.remember('a', 'a', { importance: 0.1 });

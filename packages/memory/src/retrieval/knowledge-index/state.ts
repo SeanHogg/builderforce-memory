@@ -70,6 +70,8 @@ export interface IndexState {
     keys: Map<string, Set<string>>;
     lexical: LexicalIndex;
     compacted: Compacted | null;
+    /** An exact scan verified that every live document matches this snapshot. Never serialized. */
+    verifiedExact?: Compacted;
 }
 
 export function createState(params: Partial<IndexParams> | undefined, embedder?: EmbedderPort): IndexState {

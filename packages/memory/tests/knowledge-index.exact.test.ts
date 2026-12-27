@@ -36,6 +36,21 @@ async function bruteForce(embedder: EmbedderPort, docs: readonly IndexDoc[], q: 
 }
 
 describe('exact mode', () => {
+    it('refreshes dense candidates after edits, same-size replacements and journal restores', async () => {
+        const index = await buildIndex(makeDocs(8), makeEmbedder(16), FAST);
+        const search = () => index.search('term1', { k: 10, tiers: ['dense'] });
+        const original = await search();
+        expect(await search()).toEqual(original);
+        const journal = index.journal(['doc00000', 'doc00001', 'new']);
+        index.remove(['doc00000']);
+        await index.upsert([{ id: 'new', text: 'term1' }, { id: 'doc00001', text: 'term1' }]);
+        const edited = await search();
+        expect(edited.map(h => h.id).sort()).toEqual(index.ids());
+        expect(await search()).toEqual(edited);
+        index.restore(journal);
+        expect(await search()).toEqual(original);
+    });
+
     it('is the default below exactBelow and builds no graph', async () => {
         expect(DEFAULT_INDEX_PARAMS.exactBelow).toBe(200_000);
         const index = await buildIndex(makeDocs(300), makeEmbedder(16), FAST);

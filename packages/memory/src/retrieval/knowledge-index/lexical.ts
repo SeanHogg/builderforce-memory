@@ -9,7 +9,8 @@
 
 import type { CooperativeBudget } from '../../knowledge/cooperative.js';
 import { bm25Idf, bm25LengthNorm, bm25TermScore } from '../bm25.js';
-import { compareHits } from '../order.js';
+import { BinaryHeap } from '../dense/binaryHeap.js';
+import { compareHits, quantizeScore } from '../order.js';
 import { codeTokenize } from './tokenize.js';
 
 export interface LexicalHit {
@@ -22,11 +23,19 @@ export interface LexicalIndexOptions {
     tokenize?: (text: string) => string[];
 }
 
+interface LexicalDoc {
+    id: string;
+    terms: string[];
+    len: number;
+    /** Scratch space used only during the synchronous scoring pass. */
+    score: number;
+}
+
 export class LexicalIndex {
-    /** term → (doc id → term frequency). */
-    private readonly _postings = new Map<string, Map<string, number>>();
+    /** Direct references avoid looking up the document again for each posting. */
+    private readonly _postings = new Map<string, Map<LexicalDoc, number>>();
     /** doc id → its distinct terms and token count. */
-    private readonly _docs = new Map<string, { terms: string[]; len: number }>();
+    private readonly _docs = new Map<string, LexicalDoc>();
     private readonly _tokenize: (text: string) => string[];
     /**
      * Documents accepted by `set` but not yet tokenized, in arrival order. Tokenizing is the
@@ -73,12 +82,13 @@ export class LexicalIndex {
         const tokens = this._tokenize(text);
         const tf = new Map<string, number>();
         for (const t of tokens) tf.set(t, (tf.get(t) ?? 0) + 1);
+        const doc = { id, terms: [...tf.keys()], len: tokens.length, score: 0 };
         for (const [term, f] of tf) {
             let posting = this._postings.get(term);
             if (!posting) this._postings.set(term, (posting = new Map()));
-            posting.set(id, f);
+            posting.set(doc, f);
         }
-        this._docs.set(id, { terms: [...tf.keys()], len: tokens.length });
+        this._docs.set(id, doc);
         this._totalLen += tokens.length;
     }
 
@@ -88,7 +98,7 @@ export class LexicalIndex {
         if (!doc) return;
         for (const term of doc.terms) {
             const posting = this._postings.get(term);
-            posting?.delete(id);
+            posting?.delete(doc);
             if (posting && posting.size === 0) this._postings.delete(term);
         }
         this._totalLen -= doc.len;
@@ -102,20 +112,54 @@ export class LexicalIndex {
         if (n === 0 || (limit !== undefined && limit <= 0)) return [];
         const terms = [...new Set(this._tokenize(query))].sort();
         const avgdl = this._totalLen / n || 1;
-        const scores = new Map<string, number>();
+        const matched: LexicalDoc[] = [];
         // Terms in sorted order, so each doc's sum is accumulated in the same order everywhere.
         for (const term of terms) {
             const posting = this._postings.get(term);
             if (!posting) continue;
             const idf = bm25Idf(n, posting.size);
-            for (const [id, f] of posting) {
-                const norm = bm25LengthNorm(this._docs.get(id)!.len, avgdl);
-                scores.set(id, (scores.get(id) ?? 0) + bm25TermScore(f, idf, norm));
+            let lastLength = -1, norm = 0;
+            for (const [doc, f] of posting) {
+                if (doc.len !== lastLength) {
+                    lastLength = doc.len;
+                    norm = bm25LengthNorm(doc.len, avgdl);
+                }
+                // BM25 contributions are positive, so zero means first match.
+                if (doc.score === 0) matched.push(doc);
+                doc.score += bm25TermScore(f, idf, norm);
             }
         }
-        const hits: LexicalHit[] = [];
-        for (const [id, score] of scores) if (score > 0) hits.push({ id, score });
+        if (limit !== undefined && limit >= 1 && limit < matched.length) {
+            return bestHits(matched, Math.floor(limit));
+        }
+        const hits = matched.map(doc => {
+            const hit = { id: doc.id, score: doc.score };
+            doc.score = 0;
+            return hit;
+        });
         hits.sort(compareHits);
         return limit === undefined ? hits : hits.slice(0, limit);
     }
+}
+
+/** Retain only the requested hits. Equal-length documents often have identical scores. */
+function bestHits(matched: LexicalDoc[], limit: number): LexicalHit[] {
+    const top = new BinaryHeap<LexicalHit & { bucket: number }>((a, b) =>
+        a.bucket < b.bucket || (a.bucket === b.bucket && a.id > b.id));
+    let lastScore = 0, bucket = 0;
+    for (const doc of matched) {
+        const { id, score } = doc;
+        doc.score = 0;
+        if (score !== lastScore) {
+            lastScore = score;
+            bucket = quantizeScore(score);
+        }
+        if (top.size === limit) {
+            const worst = top.peek()!;
+            if (bucket < worst.bucket || (bucket === worst.bucket && id >= worst.id)) continue;
+            top.pop();
+        }
+        top.push({ id, score, bucket });
+    }
+    return top.toArray().sort(compareHits).map(({ id, score }) => ({ id, score }));
 }

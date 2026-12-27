@@ -16,7 +16,7 @@ import type { CooperativeBudget } from '../../knowledge/cooperative.js';
 import { graphNode, type Compacted, type IndexState } from './state.js';
 import { dotInt8 } from './quantize.js';
 import { BinaryHeap } from '../dense/binaryHeap.js';
-import { before, bestFirst, worse, type GraphCandidate } from './traverse.js';
+import { bestFirst, worse, type GraphCandidate } from './traverse.js';
 
 /** The most node pairs `similarPairs` scores in exact mode. */
 export const EXACT_PAIR_BUDGET = 250_000;
@@ -30,20 +30,28 @@ export const PAIR_BLOCK_WINDOW = 32;
 /** Nodes scanned between two looks at the budget: 64 dot products take well under a millisecond, a clock read per node adds up. */
 const SCAN_SLICE = 64;
 
-/** The best `n` live coded nodes by integer dot product with `qc`, in {@link before} order, pausing when the budget is due. */
+/** The best `n` live coded nodes by integer dot product with `qc`, pausing when the budget is due. */
 export async function scanCodes(state: IndexState, c: Compacted, qc: Int8Array, n: number, budget?: CooperativeBudget): Promise<GraphCandidate[]> {
     if (n <= 0) return [];
     const top = new BinaryHeap<GraphCandidate>(worse);
+    let cutoff = -Infinity;
+    // A cooperative scan can span edits. Only certify a snapshot in one synchronous pass.
+    let complete = !budget && state.docs.size === c.ids.length;
     for (let node = 0; node < c.ids.length; node++) {
         if (budget && node % SCAN_SLICE === 0 && budget.due()) await budget.pause();
         const code = c.codes[node];
-        if (!code || graphNode(state, c.ids[node]!) !== node) continue;
-        const cand = { node, score: dotInt8(qc, code) };
-        if (top.size < n || before(cand, top.peek()!)) {
-            top.push(cand);
-            if (top.size > n) top.pop();
+        if (!code || (state.verifiedExact !== c && graphNode(state, c.ids[node]!) !== node)) {
+            complete = false;
+            continue;
         }
+        const score = dotInt8(qc, code);
+        // Nodes arrive in ascending tie-break order, so an equal score never displaces the root.
+        if (score <= cutoff) continue;
+        top.push({ node, score });
+        if (top.size > n) top.pop();
+        if (top.size === n) cutoff = top.peek()!.score;
     }
+    if (complete) state.verifiedExact = c;
     return bestFirst(top);
 }
 

@@ -194,6 +194,14 @@ describe('rootRouters (per router)', () => {
 });
 
 describe('route path patterns', () => {
+    it('keeps both choices for optional segments and merges repeated matches', () => {
+        const pattern = '/:x?'.repeat(40) + '/end';
+        const path = '/a'.repeat(20);
+        expect(routePathCovers(pattern, path + '/end', 'exact')).toBe(true);
+        expect(routePathCovers(pattern, path + '/other', 'exact')).toBe(false);
+        expect(routePathCovers('/:x?/api*', '/api/v1', 'exact')).toBe(true);
+    });
+
     it('prefix, exact, params and wildcards', () => {
         expect(routePathCovers('/api', '/api/x')).toBe(true);
         expect(routePathCovers('/api', '/api/x', 'exact')).toBe(false);

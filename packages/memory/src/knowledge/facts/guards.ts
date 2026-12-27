@@ -93,20 +93,40 @@ export function routePathCovers(pattern: string, path: string, match: UseFact['m
     if (WILDCARD_PATHS.has(pattern)) return true;
     const pat = segments(pattern);
     const segs = segments(path);
-    const last = pat.length - 1;
-    const at = (pi: number, si: number): boolean => {
-        if (pi === pat.length) return match === 'exact' ? si === segs.length : true;
-        const p = pat[pi]!;
-        if (pi === last && p === '*') return true;
-        if (pi === last && p.endsWith('*') && !isParam(p)) return si < segs.length && segs[si]!.startsWith(p.slice(0, -1));
-        if (isParam(p)) {
-            if (si < segs.length && at(pi + 1, si + 1)) return true;
-            return p.endsWith('?') && at(pi + 1, si);
+    // Until the first optional parameter there is only one possible offset.
+    for (let i = 0; i < pat.length; i++) {
+        const part = pat[i]!;
+        if (isParam(part) && part.endsWith('?')) return optionalSuffixCovers(pat, segs, i, match);
+        if (i === pat.length - 1 && part.endsWith('*') && !isParam(part)) {
+            return part === '*' || !!segs[i]?.startsWith(part.slice(0, -1));
         }
-        if (p === '*') return si < segs.length && at(pi + 1, si + 1);
-        return si < segs.length && segs[si] === p && at(pi + 1, si + 1);
-    };
-    return at(0, 0);
+        if (i >= segs.length || (!isParam(part) && part !== '*' && part !== segs[i])) return false;
+    }
+    return match !== 'exact' || pat.length === segs.length;
+}
+
+function optionalSuffixCovers(pat: string[], segs: string[], start: number, match: UseFact['match']): boolean {
+    // Each offset is a possible number of consumed segments. Merge equivalent
+    // paths after each optional parameter instead of retrying every combination.
+    let offsets = new Set([start]);
+    for (let i = start; i < pat.length; i++) {
+        const part = pat[i]!;
+        const param = isParam(part);
+        if (i === pat.length - 1 && !param && part.endsWith('*')) {
+            if (part === '*') return true;
+            const stem = part.slice(0, -1);
+            return [...offsets].some((offset) => segs[offset]?.startsWith(stem));
+        }
+        const next = new Set<number>();
+        const optional = param && part.endsWith('?');
+        for (const offset of offsets) {
+            if (optional) next.add(offset);
+            if (offset < segs.length && (param || part === '*' || part === segs[offset])) next.add(offset + 1);
+        }
+        if (!next.size) return false;
+        offsets = next;
+    }
+    return match !== 'exact' || offsets.has(segs.length);
 }
 
 /** `'<METHOD> /path'` → method + path; `'/path'` → path; anything else → null (not a routed entry point). */
@@ -140,6 +160,48 @@ function rootRoutersOf(f: FileFacts): string[] {
     return [...routers].sort(compareStr);
 }
 
+interface Frame {
+    facts: FileFacts; file: string; router: string; prefix: string; via: readonly string[];
+    inherited: readonly ScopedUse[]; chainFiles: readonly string[]; resolved: readonly ResolvedMount[]; depth: number; stack: ReadonlySet<string>;
+}
+
+function mountTargets(fr: Frame, mount: MountFact, local: ReadonlySet<string>): ResolvedMount[] {
+    const { target } = mount;
+    const resolved = fr.resolved.filter((r) => r.target === target);
+    if (resolved.length || !local.has(target)) return resolved;
+    return [{ target, path: fr.file, facts: fr.facts, router: target, mounts: fr.resolved }];
+}
+
+function entryGuards(fr: Frame, ep: EntryPointFact, uses: readonly UseFact[], absPath: string | null) {
+    const applies = (u: ScopedUse) => (absPath === null ? u.wildcard : routePathCovers(u.pattern, absPath, u.match));
+    const known = new Set(ep.guards);
+    for (const u of fr.inherited) if (applies(u)) for (const g of u.guards) known.add(g);
+    const inferred = new Set<string>();
+    for (const u of uses) {
+        if (ep.order !== undefined && u.order >= ep.order) continue;
+        if (!applies(scoped(u, fr.prefix))) continue;
+        for (const g of u.guards) (ep.order === undefined && !known.has(g) ? inferred : known).add(g);
+    }
+    return { known, inferred };
+}
+
+function effectiveEntry(fr: Frame, ep: EntryPointFact, uses: readonly UseFact[]): EffectiveEntryPoint | undefined {
+    const route = parseRouteKey(ep.key);
+    if (fr.depth > 0 && !route) return; // only routes answer under a mount
+    const absPath = route ? joinRoutePath(fr.prefix, route.path) : null;
+    const { known, inferred } = entryGuards(fr, ep, uses, absPath);
+    const key = route && fr.depth > 0 ? (route.method ? `${route.method} ${absPath}` : absPath!) : ep.key;
+    return {
+        ...ep,
+        key,
+        guards: [...new Set([...known, ...inferred])].sort(compareStr),
+        guardsInferred: [...inferred].sort(compareStr),
+        chain: [...new Set([...ep.chain, ...fr.chainFiles.filter((c) => c !== fr.file)])].sort(compareStr),
+        file: fr.file,
+        via: [...fr.via],
+    };
+}
+
 /**
  * Every entry point of the root router(s) of `fileFacts` and of the sub-routers they mount, with its EFFECTIVE guards
  * (rules 1–4 of the header). Mounted routes get prefix-joined keys and the mounting files added to their `chain`.
@@ -151,54 +213,23 @@ export function effectiveGuards(fileFacts: FileFacts, resolvedMounts: readonly R
     let truncated = 0;
     let unresolved = 0;
 
-    interface Frame {
-        facts: FileFacts; file: string; router: string; prefix: string; via: readonly string[];
-        inherited: readonly ScopedUse[]; chainFiles: readonly string[]; resolved: readonly ResolvedMount[]; depth: number; stack: ReadonlySet<string>;
-    }
-
     const visit = (fr: Frame) => {
         const f = fr.facts;
         const uses = (f.uses ?? []).filter((u) => routerOf(u) === fr.router);
         for (const ep of f.entryPoints) {
             if (routerOf(ep) !== fr.router) continue;
-            const route = parseRouteKey(ep.key);
-            if (fr.depth > 0 && !route) continue; // only routes answer under a mount
-            const absPath = route ? joinRoutePath(fr.prefix, route.path) : null;
-            const applies = (u: ScopedUse) => (absPath === null ? u.wildcard : routePathCovers(u.pattern, absPath, u.match));
-            const known = new Set(ep.guards);
-            for (const u of fr.inherited) if (applies(u)) for (const g of u.guards) known.add(g);
-            const inferred = new Set<string>();
-            for (const u of uses) {
-                if (ep.order !== undefined && u.order >= ep.order) continue;
-                if (!applies(scoped(u, fr.prefix))) continue;
-                for (const g of u.guards) (ep.order === undefined && !known.has(g) ? inferred : known).add(g);
-            }
-            const key = route && fr.depth > 0 ? (route.method ? `${route.method} ${absPath}` : absPath!) : ep.key;
-            out.push({
-                ...ep,
-                key,
-                guards: [...new Set([...known, ...inferred])].sort(compareStr),
-                guardsInferred: [...inferred].sort(compareStr),
-                chain: [...new Set([...ep.chain, ...fr.chainFiles.filter((c) => c !== fr.file)])].sort(compareStr),
-                file: fr.file,
-                via: [...fr.via],
-            });
+            const entry = effectiveEntry(fr, ep, uses);
+            if (entry) out.push(entry);
         }
         const local = routersOf(f);
         for (const m of f.mounts ?? []) {
             if (routerOf(m) !== fr.router) continue;
             const prefix = joinRoutePath(fr.prefix, m.prefix);
-            const inherited = [
-                ...fr.inherited,
-                ...uses.filter((u) => u.order < m.order).map((u) => scoped(u, fr.prefix)),
-                ...((m.guards?.length ?? 0) > 0 ? [everything(prefix, m.guards!, false)] : []),
-            ];
-            let targets = fr.resolved.filter((r) => r.target === m.target);
-            if (targets.length === 0 && local.has(m.target)) {
-                targets = [{ target: m.target, path: fr.file, facts: f, router: m.target, mounts: fr.resolved }];
-            }
+            const targets = mountTargets(fr, m, local);
             if (targets.length === 0) { unresolved++; continue; }
             if (fr.depth >= maxDepth) { truncated += targets.length; continue; }
+            const inherited = [...fr.inherited, ...uses.filter((u) => u.order < m.order).map((u) => scoped(u, fr.prefix))];
+            if (m.guards?.length) inherited.push(everything(prefix, m.guards, false));
             const chainFiles = fr.file === '' || fr.chainFiles.includes(fr.file) ? fr.chainFiles : [...fr.chainFiles, fr.file];
             for (const r of targets) {
                 const sub = canonicalFileFacts(r.facts);
