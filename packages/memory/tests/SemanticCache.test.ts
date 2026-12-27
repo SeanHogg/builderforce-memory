@@ -23,6 +23,32 @@ const VEC: Record<string, Float32Array> = {
 };
 const embed = async (t: string): Promise<Float32Array> => VEC[t] ?? new Float32Array([0.01, 0.01]);
 
+test('wraparound, expiry and clear preserve FIFO eviction and newest matching response', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(0);
+    try {
+        const cache = new SemanticCache({ embed, maxEntries: 3, ttlMs: 10 });
+        await cache.store('A', 'evicted');
+        await cache.store('B', 'expires');
+        now.mockReturnValue(5);
+        await cache.store('A', 'older');
+        await cache.store('A', 'newer');
+        expect((await cache.lookup('A'))?.response).toBe('newer');
+        now.mockReturnValue(11);
+        expect(await cache.lookup('B')).toBeUndefined();
+        expect(cache.size).toBe(2);
+        await cache.store('B', 'fresh');
+        await cache.store('B', 'latest');
+        expect((await cache.lookup('A'))?.response).toBe('newer');
+        expect((await cache.lookup('B'))?.response).toBe('latest');
+        cache.clear();
+        await cache.store('A', 'after clear');
+        expect((await cache.lookup('A'))?.response).toBe('after clear');
+        expect(cache.size).toBe(1);
+    } finally {
+        now.mockRestore();
+    }
+});
+
 test('reopens durable vectors offline and isolates model, knowledge, tokenizer and input versions', async () => {
     const factory = new IDBFactory();
     const scope = { namespace: 'a/team/one', modelVersion: 'm1', knowledgeVersion: 'k1', embeddingVersion: 'e1', tokenizerVersion: 't1', inputVersion: 'read-only' };

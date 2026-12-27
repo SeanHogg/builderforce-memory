@@ -11,6 +11,20 @@ const rateLimited = () => Object.assign(new Error('429 rate limited'), { status:
 const ok = async () => 'ok';
 
 describe('createModelLimiter', () => {
+    it('removes interleaved cancelled calls from the head, middle and tail without reordering survivors', async () => {
+        const limiter = createModelLimiter(1);
+        const abort = new AbortController();
+        const order: number[] = [];
+        const calls = Array.from({ length: 10 }, (_, i) => limiter.run(async () => {
+            order.push(i);
+        }, i % 2 ? abort.signal : undefined));
+        const results = Promise.allSettled(calls);
+        abort.abort();
+        await limiter.run(async () => { order.push(10); });
+        expect(order).toEqual([0, 2, 4, 6, 8, 10]);
+        expect((await results).filter(r => r.status === 'rejected')).toHaveLength(5);
+    });
+
     it('never has more calls in flight than its width', async () => {
         const limiter = createModelLimiter(3);
         let live = 0;

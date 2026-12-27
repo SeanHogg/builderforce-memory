@@ -80,7 +80,10 @@ export class SemanticCache {
     private readonly _ttlMs      : number | undefined;
     private readonly _l2         : SemanticCacheBackend | undefined;
     private readonly _warmL1     : boolean;
-    private readonly _l1         : SemanticCacheEntry[] = [];
+    // A full cache overwrites the oldest slot. Partially filled caches
+    // always start at zero, including after TTL compaction.
+    private _l1: SemanticCacheEntry[] = [];
+    private _oldest = 0;
     private readonly _persistence: { storage: SemanticCachePersistence; key: string } | undefined;
     private readonly _allowsRemote: () => boolean;
     private readonly _allowsEmbedding: () => boolean;
@@ -140,6 +143,7 @@ export class SemanticCache {
     /** Drops all L1 entries. Does not touch the shared L2 backend. */
     clear(): void {
         this._l1.length = 0;
+        this._oldest = 0;
         const persistence = this._persistence;
         if (persistence) this._clearing = this._clearing.then(() => persistence.storage.clear(persistence.key)).catch(() => {});
     }
@@ -194,10 +198,15 @@ export class SemanticCache {
         let best: SemanticCacheEntry | undefined;
         let bestScore = -Infinity;
 
+        const local = entries === this._l1;
+        const oldest = local ? this._oldest : 0;
+        let expired = false;
+        // Read newest first so an equal score never displaces a newer answer.
         for (let i = entries.length - 1; i >= 0; i--) {
-            const entry = entries[i]!;
+            const index = oldest + i;
+            const entry = entries[index >= entries.length ? index - entries.length : index]!;
             if (this._ttlMs != null && now > entry.timestamp + this._ttlMs) {
-                entries.splice(i, 1);
+                expired = true;
                 continue;
             }
             if (entry.context !== context) continue;
@@ -208,6 +217,18 @@ export class SemanticCache {
             }
         }
 
+        // Repack only on actual expiry. Durable reads are independent snapshots
+        // and must never be mutated by a lookup.
+        if (local && expired) {
+            const live: SemanticCacheEntry[] = [];
+            for (let i = 0; i < entries.length; i++) {
+                const entry = entries[(oldest + i) % entries.length]!;
+                if (now <= entry.timestamp + this._ttlMs!) live.push(entry);
+            }
+            this._l1 = live;
+            this._oldest = 0;
+        }
+
         return best && bestScore >= this._threshold
             ? { response: best.response, score: bestScore }
             : undefined;
@@ -215,9 +236,14 @@ export class SemanticCache {
 
     private async _addL1(qv: Float32Array, response: string, context: string): Promise<void> {
         await this._clearing;
+        if (!this._maxEntries && !this._persistence) return;
         const entry = { embedding: qv.slice(), response, timestamp: Date.now(), context };
-        this._l1.push(entry);
-        while (this._l1.length > this._maxEntries) this._l1.shift();
+        if (this._l1.length < this._maxEntries) {
+            this._l1.push(entry);
+        } else if (this._maxEntries > 0) {
+            this._l1[this._oldest] = entry;
+            this._oldest = (this._oldest + 1) % this._maxEntries;
+        }
         const persistence = this._persistence;
         if (persistence) await persistence.storage.append(persistence.key, entry, this._maxEntries).catch(() => {});
     }

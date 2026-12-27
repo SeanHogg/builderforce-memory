@@ -22,7 +22,13 @@ export function isRateLimit(err: unknown): boolean {
     return typeof e?.message === 'string' && /\b429\b|rate.?limit|too many requests/i.test(e.message);
 }
 
-interface Waiter { start(): void; reject(reason: unknown): void; signal: AbortSignal | undefined }
+interface Waiter {
+    start(): void;
+    reject(reason: unknown): void;
+    signal: AbortSignal | undefined;
+    prev?: Waiter;
+    next?: Waiter;
+}
 
 export function createModelLimiter(max: number, opts: { growEvery?: number } = {}): ModelLimiter {
     const cap = Math.max(1, Math.floor(max));
@@ -30,7 +36,17 @@ export function createModelLimiter(max: number, opts: { growEvery?: number } = {
     let width = cap;
     let active = 0;
     let successes = 0;
-    const waiting: Waiter[] = [];
+    // Each signal owns references to its queued calls. Unlink them directly
+    // without searching or shifting the remaining queue on every cancellation.
+    let first: Waiter | undefined;
+    let last: Waiter | undefined;
+    const unlink = (w: Waiter): void => {
+        if (w.prev) w.prev.next = w.next;
+        else first = w.next;
+        if (w.next) w.next.prev = w.prev;
+        else last = w.prev;
+        w.prev = w.next = undefined;
+    };
     // ONE abort listener per distinct signal, however many calls are queued on it.
     const queuedBySignal = new Map<AbortSignal, { waiters: Set<Waiter>; onAbort: () => void }>();
 
@@ -42,8 +58,9 @@ export function createModelLimiter(max: number, opts: { growEvery?: number } = {
     };
 
     const pump = () => {
-        while (active < width && waiting.length > 0) {
-            const w = waiting.shift()!;
+        while (active < width && first) {
+            const w = first;
+            unlink(w);
             unqueue(w);
             if (w.signal?.aborted) { w.reject(w.signal.reason ?? new Error('aborted')); continue; }
             active += 1;
@@ -81,8 +98,7 @@ export function createModelLimiter(max: number, opts: { growEvery?: number } = {
                         const onAbort = (): void => {
                             queuedBySignal.delete(signal);
                             for (const q of waiters) {
-                                const at = waiting.indexOf(q);
-                                if (at >= 0) waiting.splice(at, 1);
+                                unlink(q);
                                 q.reject(signal.reason ?? new Error('aborted'));
                             }
                             waiters.clear();
@@ -93,7 +109,10 @@ export function createModelLimiter(max: number, opts: { growEvery?: number } = {
                     }
                     entry.waiters.add(w);
                 }
-                waiting.push(w);
+                w.prev = last;
+                if (last) last.next = w;
+                else first = w;
+                last = w;
                 pump();
             });
         },
