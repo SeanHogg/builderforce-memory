@@ -7,10 +7,12 @@ import ts from 'typescript';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const packages = pathToFileURL(resolve(process.argv[2] ?? resolve(repo, '../Builderforce.ai'), 'packages') + '/');
-const source = new URL('run-delta/src/', packages);
+const embedded = new URL('agent-tools/src/run-delta/', packages);
+const source = fs.existsSync(new URL('registry/defaults.ts', embedded))
+    ? embedded : new URL('run-delta/src/', packages);
 const local = new URL('../packages/memory/dist/', import.meta.url);
 
-// Run Delta is a private TypeScript workspace package. Resolve only its
+// Run Delta is private TypeScript workspace source. Resolve only its
 // workspace imports here, without rebuilding or installing either checkout.
 registerHooks({
     resolve(specifier, context, next) {
