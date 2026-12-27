@@ -110,7 +110,7 @@ export function* migration(
             if ((error as NodeJS.ErrnoException).code === "EEXIST" && (yield* fileStat(to))) return false;
             throw error;
         }
-    };
+    }
 
     try {
         // Stage complete files in the destination filesystem. Link publishes each

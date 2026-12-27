@@ -1,28 +1,52 @@
 # Performance review of the memory packages
 
-Run Delta (Builderforce.ai b8a8f950f) scanned `packages/*/src/**/*.ts` excluding `*.test.ts`. Each rule used the default registries, an empty before map and the full source set marked changed. Counts include separate calls on the same line. No rules were suppressed.
+The nine Run Delta performance rules reported **0 findings across 505 files** in the final scan. The earlier scans reported 162 and 128. The final scan uses version 2 of the sync-io rule in the sibling Builderforce.ai checkout at commit "b0fc62ef0". It distinguishes typed TypeScript method signatures from invocations. The original 128 included 37 such declarations.
 
-| Rule | Before this pass | After |
-| --- | ---: | ---: |
-| io-in-loop | 8 | 6 |
-| sync-io | 120 | 107 |
-| nested-iteration | 33 | 14 |
-| regex-redos | 1 | 1 |
-| unbounded-query, cache-bypass, superlinear-in-loop, bundle-weight, render-hot | 0 each | 0 each |
-| Total | 162 | 128 |
+| Rule | First review | After first pass | Final |
+| --- | ---: | ---: | ---: |
+| io-in-loop | 8 | 6 | 0 |
+| sync-io | 120 | 107 | 0 |
+| nested-iteration | 33 | 14 | 0 |
+| regex-redos | 1 | 1 | 0 |
+| unbounded-query, cache-bypass, superlinear-in-loop, bundle-weight, render-hot | 0 each | 0 each | 0 each |
+| Total | 162 | 128 | 0 |
 
-The net reduction is 34 flags. The remaining 128 include 40 false positives and 88 operations retained after review. These counts describe static matches. They do not measure memory savings or time spent in an operation.
+## Reproducing the results
 
-## Repeating the measurements
+Run `pnpm build` first. The performance scan requires Node 22.15 or later and the Builderforce.ai source checkout beside this repository. Supply the checkout as the first argument if it lives elsewhere.
 
-After `pnpm build`, run `node scripts/bench-file-transaction.mjs` to time 5,000 overwrites with journaling and reverse-order acknowledgement. The script reports the median of three runs with fresh in-memory documents. It excludes serialization, file locks and disk writes. Use `pnpm bench:startup` separately for fresh-process startup time and memory with synthetic snapshots and semantic recall disabled.
+- `node scripts/performance-findings.mjs` scans `packages/*/src/**/*.ts` excluding `*.test.ts`. It uses the default registries, an empty before map and the full source set marked changed. It prints every rule count and exits unsuccessfully if any finding remains.
+- `pnpm bench:startup` measures five fresh processes per snapshot size with semantic recall disabled. The heap measurement follows a forced garbage collection.
+- `node scripts/bench-file-transaction.mjs` times 5,000 journaled overwrites and reverse-order acknowledgement. The median covers three fresh in-memory documents and excludes disk I/O.
+- `node scripts/bench-node-storage.mjs` opens two native adapters on one temporary file, verifies 40 durable writes and checks recovery from a torn main file. It exercises the default Node promises implementation.
 
-## Changes by original source line
+## Startup measurements
+
+These are local Windows medians before and after the final pass. Wall times vary with other workloads.
+
+| Synthetic facts | Ready before | Ready after | Heap before | Heap after |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 123 ms | 137 ms | 6.77 MiB | 6.79 MiB |
+| 500 | 325 ms | 170 ms | 11.86 MiB | 7.96 MiB |
+| 1,000 | 430 ms | 199 ms | 16.51 MiB | 8.85 MiB |
+
+The empty-store measurement rose by 14 ms. The largest gain came from replaying a snapshot into an empty store in one transaction when it fits the cap. Oversized snapshots still use the per-entry eviction policy.
+
+## What the zero covers
+
+The rules match source patterns. In particular, sync-io checks direct named calls. It does not follow function references through adapters. Existing synchronous APIs for the installer, standalone hook, experience store, archive, injected filesystems and explicit cache flush can still block. A debounced cache save writes the temporary file asynchronously and publishes with a synchronous rename so a shutdown flush cannot be overwritten by an older pending save. Full JSON parsing and serialization still consume CPU.
+
+- **Storage** uses asynchronous native file operations, an ordered watcher, transaction-local indexes, bounded reads for merge, and ordered bulk writes and deletes. A legacy storage port still uses sequential requests. Long-term workspace files share an eight-file concurrency limit and repeated paths keep their final value.
+- **MCP** uses asynchronous startup, snapshot migration, configuration, installation and staged model publication. Snapshot mutations on a backend instance are serialized. The file port shares the persistence sequence with synchronous callers. Vector cache startup loads the file asynchronously and retains only the newest valid entries up to the configured cap.
+- **Graph and retrieval** walk sparse graph rows directly, reuse buffers when counting co-changes, index reverse imports and avoid transient lists in restore and front matter parsing. Exact co-change output still needs one visit per unordered pair. Passage containment still searches retained text.
+- **Engine** reuses a sampling buffer for each generation, indexes architecture and token membership, and validates dotted task IDs with disjoint single-character and dot-letter alternatives.
+
+## Earlier changes
 
 | File and original lines | Change |
 | --- | --- |
-| factImport 35,57 | Batch overwrites in groups of 256 within the transaction. Merge still reads the latest value for each key. |
-| factRetention 64, syncJournal 32,37,43 | Batch deletes and updates on both built-in adapters. The file adapter compacts rows in order and builds a position map only on the second distinct key. IndexedDB queues up to 64 requests at once. Two shared compatibility loops remain. |
+| factImport 35,57 | Batch overwrites in groups of 256 within the transaction. Merge was batched in the final pass. |
+| factRetention 64, syncJournal 32,37,43 | Batch deletes and updates on both built-in adapters. The file adapter compacts rows in order and builds a position map only on the second distinct key. IndexedDB queues up to 64 requests at once. A shared compatibility helper handles older storage ports. |
 | shared-json-file 143 | Attempt best-effort temporary file cleanup directly. |
 | claude-hooks 402,407,443–444 and install 55 | Use recursive directory creation and avoid redundant settings probes. |
 | server-spec 77 | Reuse the snapshot metadata already read for migration. |
@@ -35,65 +59,3 @@ After `pnpm build`, run `node scripts/bench-file-transaction.mjs` to time 5,000 
 | coChange 302–303,338 and judgeCalls 125 | Index commit references, count hidden partners directly and reuse per-file entity matches. |
 | fixpointRules 156–158 | Track row counts and reuse unchanged rows in the private working map. |
 | guards 118,231,233 and partitions 40 | Advance through ordered scopes and avoid repeated unsuccessful closing-brace searches. |
-
-## Remaining calls by current source line
-
-The file paths below are relative to packages/. Repeated line numbers represent distinct matches. The highest remaining latency risks are synchronous JSON parsing, snapshot writes and startup loading of the vector cache. The file adapter trades temporary index memory for fewer scans during multi-key transactions.
-
-
-### io-in-loop
-
-| File | Lines | Decision | Reason |
-| --- | --- | --- | --- |
-| `memory/src/workspace/longTerm.ts` | 179, 179 | Retain | Compare before writing to avoid dirtying unchanged files and preserve ordering for repeated paths. |
-| `memory/src/storage/factImport.ts` | 49, 77 | Retain | Merge decisions include earlier writes to the same key. Single writes also support adapters without bulk methods. |
-| `memory/src/storage/factMutations.ts` | 26 | Retain | Sequential fallback for adapters without deleteMany. |
-| `memory/src/storage/syncJournal.ts` | 48 | Retain | Sequential fallback for adapters without putMany. |
-
-### sync-io
-
-| File | Lines | Decision | Reason |
-| --- | --- | --- | --- |
-| `memory-mcp/src/persistence/shared-json-file.ts` | 21, 22, 28, 29, 30 | False positive | Type declarations only. No runtime call. |
-| `memory-mcp/src/persistence/shared-json-file.ts` | 100, 109, 138, 149, 151, 164, 168, 171, 172, 172, 180, 183, 183 | Retain | The synchronous archive API checks freshness before reading and publishes staged writes after backup. Minimal filesystem implementations need the copy fallbacks. |
-| `memory-mcp/src/model/evermind-package.ts` | 38, 39, 40, 41, 42, 43 | False positive | Type declarations only. No runtime call. |
-| `memory-mcp/src/install/claude-hooks.ts` | 402, 403, 407, 408, 412, 413, 415, 442 | Retain | CLI installation writes hook files, backs up existing settings and preserves unrelated entries before publication. |
-| `memory-mcp/src/install/install.ts` | 18, 19, 20, 21, 22 | False positive | Type declarations only. No runtime call. |
-| `memory-mcp/src/install/install.ts` | 55, 59, 59, 61, 66, 66, 70, 70 | Retain | Host detection, config loading and backup before replacement run in the installer. |
-| `memory-mcp/src/install/local-runtime.ts` | 20, 21, 22 | False positive | Type declarations only. No runtime call. |
-| `memory-mcp/src/install/local-runtime.ts` | 55, 73, 75, 76, 88 | Retain | Installation waits for npm completion, guards the private manifest and checks the installed executable. |
-| `memory-mcp/src/install/server-spec.ts` | 65, 83, 84, 103, 106, 114, 116, 117, 120, 130, 130, 132 | Retain | Migration checks both paths and stages missing data before publication. Directory copying and cleanup run during migration. |
-| `memory-mcp/src/experience/host.ts` | 54, 55 | False positive | Type declarations only. No runtime call. |
-| `memory-mcp/src/experience/host.ts` | 129, 134 | Retain | Create the episode directory when enabled and remove a verified episode on explicit forget through the synchronous host API. |
-| `memory-mcp/src/experience/train.ts` | 180, 182, 183 | Retain | Finish backup and staged model publication before updating the ledger. Concurrent publication to the same filenames would need coordination. |
-| `memory-mcp/src/embedding/evermind-embedder.ts` | 78, 79, 80 | False positive | Type declarations only. No runtime call. |
-| `memory-mcp/src/embedding/evermind-embedder.ts` | 182, 224 | Retain | The constructor reads the persisted cache once. Debounced writes also support immediate shutdown flush. Parsing the full cache can still delay startup. |
-| `memory/src/storage/fileLock.ts` | 22, 23, 25, 26 | False positive | Type declarations only. No runtime call. |
-| `memory/src/storage/fileLock.ts` | 70, 108, 114, 146, 155 | Retain | Check stale owners, acquire exclusively, publish the PID and unlink on release. Keep the critical section ordered. Retry waits are asynchronous. |
-| `memory/src/storage/nodeFileAdapter.ts` | 63, 64, 65, 66, 67, 68, 71, 72, 73 | False positive | Type declarations only. No runtime call. |
-| `memory/src/storage/nodeFileAdapter.ts` | 148, 153, 157, 158, 168, 185, 196, 199, 219, 221, 226, 228 | Retain | Open and recover corrupt snapshots, reload on stamp changes and publish staged writes under the lock. Changing these calls requires preserving rollback and reader visibility. |
-
-### nested-iteration
-
-| File | Lines | Decision | Reason |
-| --- | --- | --- | --- |
-| `memory-mcp/src/restore.ts` | 131 | Retain | Check full normalized prefixes only within a matching prefix bucket so ambiguous restores remain detectable. |
-| `memory-mcp/src/install/claude-hooks.ts` | 432 | Retain | Inspect each hook within its group for a fixed set of modes to prevent duplicate installation. |
-| `memory-engine/src/lm/evermind_lm.ts` | 932 | False positive | Separate passes over logits for normalization and sampling. The loops are siblings. |
-| `memory-engine/src/import/foreign/registry.ts` | 76 | Retain | The small ordered adapter registry resolves overlapping architecture names by precedence. |
-| `memory-engine/src/export/hf.ts` | 63 | Retain | Deduplicate at most four special token IDs. |
-| `memory-engine/src/experience/approval.ts` | 27 | Retain | A fixed CJK vocabulary requires substring matches without word boundaries. |
-| `memory/src/retrieval/knowledge-index/pairs.ts` | 42 | Retain | Each HNSW layer can contribute distinct neighbors for a node. |
-| `memory/src/rag/assembleContext.ts` | 59 | Retain | Substring containment across retained citation blocks prevents duplicates within the token budget. |
-| `memory/src/knowledge/build.ts` | 269 | Retain | Each co-change pair contributes an edge. Wide runs can still produce quadratic output. |
-| `memory/src/knowledge/coChange.ts` | 194 | Retain | Exact pair frequencies require enumerating pairs within eligible commits. Commit width limits the work. |
-| `memory/src/knowledge/partitions.ts` | 41 | False positive | A successful search advances past the brace and a failed search is remembered. Total search distance is linear. |
-| `memory/src/knowledge/partitions.ts` | 103 | Retain | Validate each glob once across the per-partition lists. |
-| `memory/src/knowledge/rules/rules.testkit.test-util.ts` | 67 | Retain | This test fixture checks mutual imports and does not run in production. |
-| `memory/src/ingest/docsExtract.ts` | 173 | Retain | Parse each front matter list on its own line. Work scales with the list length. |
-
-### regex-redos
-
-| File | Lines | Decision | Reason |
-| --- | --- | --- | --- |
-| `memory-engine/src/evermind/ml_head.ts` | 14 | False positive | A literal dot separates segments and the character classes exclude dots. Segment boundaries are unambiguous even on failed matches. |

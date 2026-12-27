@@ -18,6 +18,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadEvermindPackage, readEvermindVersion } from "../dist/model/evermind-package.js";
+import { resolveMemoryFileAsync } from "../dist/install/server-spec.js";
 import {
   buildMemoryTools,
   createLocalMemoryStoreBackend,
@@ -47,6 +48,36 @@ const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const toolOf = (tools, name) => tools.find((t) => t.name === name);
 const textOf = (res) => res.content[0].text;
 const quiet = () => {};
+
+test("async migration and snapshot saves preserve ordered writes, backups and restart state", async (t) => {
+  const home = tempDir();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const [canonical, legacy] = memoryFileCandidates(home);
+  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  const seed = Array.from({ length: 260 }, (_, i) => ({
+    key: "seed-" + i, content: String(i), timestamp: 1000 + i, tags: ["original"], importance: 0.8,
+  }));
+  fs.writeFileSync(legacy, JSON.stringify(seed));
+  assert.equal(await resolveMemoryFileAsync({}, home), canonical);
+  const open = () => createLocalMemoryStoreBackend({
+    persistFile: canonical, dbName: `batch-${db++}`, semanticRecall: false, log: quiet,
+  });
+  const store = await open();
+  assert.equal((await store.get("seed-259")).content, "259");
+  await Promise.all([
+    store.remember({ key: "one", content: "first" }),
+    store.remember({ key: "two", content: "second" }),
+    store.forget("seed-0"),
+  ]);
+  assert.deepEqual(readJson(backupFile(canonical, 3)), seed);
+  const rows = readJson(canonical);
+  assert.equal(rows.length, 261);
+  assert.equal(rows.find(row => row.key === "seed-259").timestamp, 1259);
+  const restarted = await open();
+  assert.equal((await restarted.get("one")).content, "first");
+  assert.equal((await restarted.get("two")).content, "second");
+  assert.equal(await restarted.get("seed-0"), undefined);
+});
 
 test("version reads stop at the manifest and model loads pass exactly the file bytes", async (t) => {
   const dir = tempDir();

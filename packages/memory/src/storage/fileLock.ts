@@ -129,13 +129,22 @@ export class FileLock {
         }
     }
 
-    private async _tryCreate(): Promise<boolean> {
+    private async _tryCreate(deadline: number): Promise<boolean> {
         let handle: LockHandle;
-        try {
-            handle = await this._fs.open(this.lockPath, 'wx');
-        } catch (err) {
-            if (errorCode(err) === 'EEXIST') return false;
-            throw new MemoryStorageError('STORAGE_UNAVAILABLE', `Cannot create lock "${this.lockPath}": ${String(err)}`, err);
+        for (;;) {
+            try {
+                handle = await this._fs.open(this.lockPath, 'wx');
+                break;
+            } catch (err) {
+                if (errorCode(err) === 'EEXIST') return false;
+                // Windows can deny the open while a previous lock is pending
+                // deletion. A busy writer may release several times in this window.
+                if (errorCode(err) === 'EPERM' && Date.now() < deadline) {
+                    await this._sleep(this._retryMs);
+                    continue;
+                }
+                throw new MemoryStorageError('STORAGE_UNAVAILABLE', `Cannot create lock "${this.lockPath}": ${String(err)}`, err);
+            }
         }
         try {
             try {
@@ -155,7 +164,7 @@ export class FileLock {
         const deadline = Date.now() + this._timeoutMs;
         let holder: number | undefined;
         for (;;) {
-            if (await this._tryCreate()) return;
+            if (await this._tryCreate(deadline)) return;
             holder = await readHolder(this._fs, this.lockPath);
             if (holder !== undefined && holder !== this._pid && !this._isAlive(holder)) {
                 await this._reclaim(holder);

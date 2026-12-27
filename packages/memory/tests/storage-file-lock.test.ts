@@ -52,6 +52,17 @@ function scriptedFs(script: { open: string[]; read?: string[]; unlink?: string[]
 const noSleep = () => Promise.resolve();
 
 describe('FileLock — defaults and the bounded wait', () => {
+    it('retries pending deletions within the deadline and surfaces persistent permission errors', async () => {
+        const pending = scriptedFs({ open: ['EPERM', 'EPERM', 'ok'] });
+        await new FileLock(pending.lockFs, '/x.lock', { sleep: noSleep }).run(() => undefined);
+        expect(pending.calls.open).toBe(3);
+        expect(pending.calls.unlink).toBe(1);
+        const denied = scriptedFs({ open: ['EPERM'] });
+        await expect(new FileLock(denied.lockFs, '/x.lock', { timeoutMs: 0 }).run(() => undefined))
+            .rejects.toMatchObject({ storageCode: 'STORAGE_UNAVAILABLE' });
+        expect(denied.calls.open).toBe(1);
+        expect(denied.calls.unlink).toBe(0);
+    });
     it('with default options, writes this PID while held and removes the lock after', async () => {
         const lockPath = path.join(dir, 'default.lock');
         const lock = new FileLock(fs, lockPath);

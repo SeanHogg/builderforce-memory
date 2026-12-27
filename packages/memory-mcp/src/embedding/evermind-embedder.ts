@@ -75,6 +75,8 @@ export interface EvermindEmbedderOptions {
 }
 
 type FsLike = {
+    promises?: Pick<typeof import("node:fs/promises"), "readFile" | "writeFile" | "unlink">;
+    renameSync?(from: string, to: string): void;
     readFileSync(path: string, enc: "utf8"): string;
     writeFileSync(path: string, data: string): void;
     existsSync(path: string): boolean;
@@ -114,7 +116,7 @@ export async function createEvermindEmbedder(
             });
         if (!engine?.EvermindTextEmbedder) return null;
         const inner = new engine.EvermindTextEmbedder(loaded.pkg.loadLM(), loaded.codec);
-        return new CachedTextEmbedder(inner, loaded.fs, opts);
+        return await CachedTextEmbedder.open(inner, loaded.fs, opts);
     } catch {
         // Any failure to stand the model up is a degrade, not a fault.
         return null;
@@ -137,20 +139,44 @@ export class CachedTextEmbedder implements PersistentTextEmbedder {
     private readonly file: string | undefined;
     private readonly maxEntries: number;
     private readonly flushDelayMs: number;
+    // Immediate operations are required by the existing public constructor
+    // and shutdown flush. Native startup and debounced saves use disk promises.
+    private readonly immediate: {
+        read: FsLike["readFileSync"];
+        write: FsLike["writeFileSync"];
+        publish?: FsLike["renameSync"];
+    };
+    private readonly disk: FsLike["promises"];
     private dirty = false;
+    private generation = 0;
+    private saving = false;
     private timer: ReturnType<typeof setTimeout> | null = null;
+
+    /** Native startup reads the cache without blocking other server requests. */
+    static async open(inner: TextEmbedderLike, fs: FsLike, opts: Pick<EvermindEmbedderOptions, "cacheFile" | "maxEntries" | "flushDelayMs">) {
+        if (!opts.cacheFile || !fs.promises) return new CachedTextEmbedder(inner, fs, opts);
+        const text = await fs.promises.readFile(opts.cacheFile, "utf8").catch(() => null);
+        return new CachedTextEmbedder(inner, fs, opts, text);
+    }
 
     constructor(
         private readonly inner: TextEmbedderLike,
-        private readonly fs: FsLike,
+        fs: FsLike,
         opts: Pick<EvermindEmbedderOptions, "cacheFile" | "maxEntries" | "flushDelayMs">,
+        initial?: string | null,
     ) {
+        this.immediate = {
+            read: fs.readFileSync.bind(fs),
+            write: fs.writeFileSync.bind(fs),
+            publish: fs.renameSync?.bind(fs),
+        };
+        this.disk = fs.promises;
         this.dimensions = inner.dimensions;
         this.fingerprint = inner.fingerprint;
         this.file = opts.cacheFile;
         this.maxEntries = Math.max(1, opts.maxEntries ?? DEFAULT_MAX_ENTRIES);
         this.flushDelayMs = Math.max(0, opts.flushDelayMs ?? DEFAULT_FLUSH_DELAY_MS);
-        this.hydrate();
+        this.hydrate(initial);
     }
 
     async embed(text: string): Promise<Float32Array> {
@@ -173,16 +199,45 @@ export class CachedTextEmbedder implements PersistentTextEmbedder {
             this.timer = null;
         }
         if (!this.dirty || !this.file) return;
-        const payload: VectorCacheFile = {
-            fingerprint: this.fingerprint,
-            dimensions: this.dimensions,
-            vectors: [...this.cache.entries()].map(([text, v]) => [text, Array.from(v)]),
-        };
+        // The public shutdown API guarantees persistence before returning.
+        this.generation++;
         try {
-            this.fs.writeFileSync(this.file, JSON.stringify(payload));
+            this.immediate.write(this.file, this.serialize());
             this.dirty = false;
-        } catch {
-            // A cache that cannot be written is still a working in-memory cache.
+        } catch { /* A failed save leaves the cache usable and dirty. */ }
+    }
+
+    private serialize(): string {
+        // Convert one vector at a time. Avoid retaining a second copy of the
+        // complete cache as arrays of boxed numbers during serialization.
+        const rows: string[] = [];
+        for (const [key, vector] of this.cache) rows.push(JSON.stringify([key, Array.from(vector)]));
+        return `{"fingerprint":${JSON.stringify(this.fingerprint)},"dimensions":${this.dimensions},"vectors":[${rows.join(",")}]}`;
+    }
+
+    private async savePending(): Promise<void> {
+        if (!this.dirty || !this.file || this.saving) return;
+        const disk = this.disk;
+        const publish = this.immediate.publish;
+        if (!disk || !publish) return this.flush();
+        const generation = this.generation;
+        const tmp = `${this.file}.${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`;
+        this.saving = true;
+        let published = false;
+        try {
+            await disk.writeFile(tmp, this.serialize());
+            // A synchronous flush may have happened during the write. Publish
+            // without yielding between the generation check and the rename.
+            if (this.generation === generation) {
+                publish(tmp, this.file);
+                published = true;
+                this.dirty = false;
+            }
+        } catch { /* Cache persistence is best effort. */ }
+        finally {
+            if (!published) await disk.unlink(tmp).catch(() => undefined);
+            this.saving = false;
+            if (this.dirty && this.generation !== generation) this.schedule();
         }
     }
 
@@ -194,6 +249,7 @@ export class CachedTextEmbedder implements PersistentTextEmbedder {
             if (lru !== undefined) this.cache.delete(lru);
         }
         this.cache.set(text, vec);
+        this.generation++;
         this.dirty = true;
         this.schedule();
     }
@@ -206,7 +262,7 @@ export class CachedTextEmbedder implements PersistentTextEmbedder {
         if (!this.file || this.timer) return;
         this.timer = setTimeout(() => {
             this.timer = null;
-            this.flush();
+            void this.savePending();
         }, this.flushDelayMs);
         // Never hold the process open for a cache write.
         (this.timer as unknown as { unref?: () => void }).unref?.();
@@ -217,11 +273,11 @@ export class CachedTextEmbedder implements PersistentTextEmbedder {
      * different (or adapted) model, so its vectors are not comparable with this
      * model's — it is dropped whole rather than mixed in.
      */
-    private hydrate(): void {
-        if (!this.file) return;
+    private hydrate(initial?: string | null): void {
+        if (!this.file || initial === null) return;
         let parsed: VectorCacheFile;
         try {
-            parsed = JSON.parse(this.fs.readFileSync(this.file, "utf8")) as VectorCacheFile;
+            parsed = JSON.parse(initial ?? this.immediate.read(this.file, "utf8")) as VectorCacheFile;
         } catch {
             return;
         }

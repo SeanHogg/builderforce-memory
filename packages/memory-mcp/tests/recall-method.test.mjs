@@ -132,6 +132,54 @@ test("createEvermindEmbedder degrades to null rather than throwing when there is
 // ── the persistent vector cache ───────────────────────────────────────────────
 
 /** An embedder that counts how often it actually computed a vector. */
+test("a delayed cache save cannot replace a newer shutdown flush", async () => {
+  const cacheFile = path.join(tmpdir("delayed"), "vectors.json");
+  function signal() {
+    let resolve;
+    const promise = new Promise(done => { resolve = done; });
+    return { promise, resolve };
+  }
+  const started = signal();
+  const release = signal();
+  const cleaned = signal();
+  const disk = {
+    ...fs,
+    promises: {
+      ...fs.promises,
+      async writeFile(file, text) {
+        started.resolve();
+        await release.promise;
+        await fs.promises.writeFile(file, text);
+      },
+      async unlink(file) {
+        await fs.promises.unlink(file);
+        cleaned.resolve();
+      },
+    },
+  };
+  const cache = await CachedTextEmbedder.open(countingEmbedder(), disk, { cacheFile, flushDelayMs: 0 });
+  await cache.embed("first");
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("cache save did not finish")), 5000);
+  });
+  try {
+    await Promise.race([started.promise, timeout]);
+    await cache.embed("second");
+    cache.flush();
+    release.resolve();
+    await Promise.race([cleaned.promise, timeout]);
+    const inner = countingEmbedder();
+    const loaded = await CachedTextEmbedder.open(inner, fs, { cacheFile });
+    await loaded.embed("first");
+    await loaded.embed("second");
+    assert.equal(inner.calls(), 0);
+  } finally {
+    clearTimeout(timer);
+    release.resolve();
+  }
+});
+
 function countingEmbedder(fingerprint = "fp-1") {
   let calls = 0;
   return {
