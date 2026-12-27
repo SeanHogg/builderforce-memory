@@ -195,6 +195,8 @@ describe('similarPairs', () => {
         }
         const [x, y] = runs;
         const pairs = x!.similarPairs({ minSimilarity: 0.99, maxPairs: 50 });
+        // Reciprocal edges and upper layers must not consume multiple result slots.
+        expect(new Set(pairs.map(p => JSON.stringify([p.a, p.b]))).size).toBe(pairs.length);
         expect(y!.similarPairs({ minSimilarity: 0.99, maxPairs: 50 })).toEqual(pairs);
         for (let i = 0; i < 6; i++) expect(pairs.some((p) => p.a === `dup${i}a` && p.b === `dup${i}b`)).toBe(true);
         for (const p of pairs) expect(p.a < p.b).toBe(true);

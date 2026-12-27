@@ -91,24 +91,30 @@ export const exactPairCandidates = (
     codes: ReadonlyArray<Int8Array | undefined>,
     nodes: readonly number[],
     dims: number,
-): Array<[number, number]> => runSteps(exactPairCandidateSteps(codes, nodes, dims));
+): Array<[number, number]> => {
+    const out: Array<[number, number]> = [];
+    runSteps(visitExactPairs(codes, nodes, dims, (lo, hi) => out.push([lo, hi])));
+    return out;
+};
 
-/** {@link exactPairCandidates}, a step per node looked at. */
-export function* exactPairCandidateSteps(
+/** Stream candidates in the same order, pausing between bounded batches of comparisons. */
+export function* visitExactPairs(
     codes: ReadonlyArray<Int8Array | undefined>,
     nodes: readonly number[],
     dims: number,
-): Steps<Array<[number, number]>> {
-    const out: Array<[number, number]> = [];
+    visit: (lo: number, hi: number) => void,
+): Steps<void> {
     const n = nodes.length;
     if ((n * (n - 1)) / 2 <= EXACT_PAIR_BUDGET) {
         for (let i = 0; i < n; i++) {
-            for (let j = i + 1; j < n; j++) out.push([nodes[i]!, nodes[j]!]);
-            yield;
+            for (let j = i + 1; j < n; j++) {
+                if ((j - i - 1) % SCAN_SLICE === 0) yield;
+                visit(nodes[i]!, nodes[j]!);
+            }
         }
-        return out;
+        return;
     }
-    if (dims <= 0) return out;
+    if (dims <= 0) return;
     const { bits: width, budget } = blocking(n);
     const seen = new Set<number>();
     for (let t = 0; t < PAIR_BLOCK_TABLES; t++) {
@@ -131,12 +137,11 @@ export function* exactPairCandidateSteps(
                     const pairKey = members[i]! * codes.length + members[j]!;
                     if (seen.has(pairKey)) continue;
                     seen.add(pairKey);
-                    out.push([members[i]!, members[j]!]);
-                    if (out.length >= budget) return out;
+                    visit(members[i]!, members[j]!);
+                    if (seen.size >= budget) return;
                 }
                 yield;
             }
         }
     }
-    return out;
 }
