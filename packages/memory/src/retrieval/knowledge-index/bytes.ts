@@ -101,6 +101,11 @@ export class ByteReader {
         this._view = new DataView(_buf.buffer, _buf.byteOffset, _buf.byteLength);
     }
 
+    /** Whether every byte is read. */
+    done(): boolean {
+        return this._pos >= this._buf.length;
+    }
+
     private _need(n: number): void {
         if (this._pos + n > this._buf.length) throw new Error('knowledge-index: truncated bytes');
     }

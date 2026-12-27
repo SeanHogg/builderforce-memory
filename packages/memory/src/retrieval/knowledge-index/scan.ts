@@ -9,16 +9,17 @@
  *     graph walk's candidates, so the float rerank after it is unchanged.
  *   - {@link exactPairCandidates}: the node pairs `similarPairs` scores. All pairs
  *     while there are at most {@link EXACT_PAIR_BUDGET}; above that, deterministic
- *     sign-bit blocking (see the function), capped at that budget or eight pairs a node.
+ *     sign-bit blocking (see the function), capped at that budget, or at eight pairs a node
+ *     where that is more (from 31,250 nodes on).
  */
 
-import type { CooperativeBudget } from '../../knowledge/cooperative.js';
-import { graphNode, type Compacted, type IndexState } from './state.js';
+import { runSteps, type CooperativeBudget, type Steps } from '../../knowledge/cooperative.js';
+import { isLiveNode, type Compacted, type IndexState } from './state.js';
 import { dotInt8 } from './quantize.js';
 import { BinaryHeap } from '../dense/binaryHeap.js';
 import { bestFirst, worse, type GraphCandidate } from './traverse.js';
 
-/** The most node pairs `similarPairs` scores in exact mode. */
+/** The most node pairs `similarPairs` scores in exact mode up to 31,250 nodes; above that it is eight a node ({@link blocking}). */
 export const EXACT_PAIR_BUDGET = 250_000;
 /** Blocking tables: a pair is a candidate when it shares a bucket in any one of them. */
 export const PAIR_BLOCK_TABLES = 8;
@@ -40,7 +41,7 @@ export async function scanCodes(state: IndexState, c: Compacted, qc: Int8Array, 
     for (let node = 0; node < c.ids.length; node++) {
         if (budget && node % SCAN_SLICE === 0 && budget.due()) await budget.pause();
         const code = c.codes[node];
-        if (!code || (state.verifiedExact !== c && graphNode(state, c.ids[node]!) !== node)) {
+        if (!code || (state.verifiedExact !== c && !isLiveNode(state, c, node))) {
             complete = false;
             continue;
         }
@@ -79,22 +80,32 @@ function blockDims(t: number, dims: number, bits: number): number[] {
  *
  * When every pair fits in {@link EXACT_PAIR_BUDGET} (about 700 nodes), every pair is
  * a candidate. Above that, each of {@link PAIR_BLOCK_TABLES} tables buckets the nodes
- * by the signs of {@link PAIR_BLOCK_BITS} fixed code dimensions; a near-duplicate
- * agrees on almost every sign, so it lands with its twin in at least one table.
+ * by the signs of {@link PAIR_BLOCK_BITS} fixed code dimensions (more from {@link PAIR_BLOCK_GROWS_FROM} nodes on);
+ * the closer two cards are, the likelier they share a bucket in at least one table.
  * Inside a bucket a node is paired with its next {@link PAIR_BLOCK_WINDOW} members.
  * Tables run in order, buckets in key order, members in node order, and generation
  * stops at the budget — so the candidates are a pure function of the codes, and the
  * cost is at most `EXACT_PAIR_BUDGET` cosine evaluations, or eight a node where that is more ({@link blocking}).
  */
-export function exactPairCandidates(
+export const exactPairCandidates = (
     codes: ReadonlyArray<Int8Array | undefined>,
     nodes: readonly number[],
     dims: number,
-): Array<[number, number]> {
+): Array<[number, number]> => runSteps(exactPairCandidateSteps(codes, nodes, dims));
+
+/** {@link exactPairCandidates}, a step per node looked at. */
+export function* exactPairCandidateSteps(
+    codes: ReadonlyArray<Int8Array | undefined>,
+    nodes: readonly number[],
+    dims: number,
+): Steps<Array<[number, number]>> {
     const out: Array<[number, number]> = [];
     const n = nodes.length;
     if ((n * (n - 1)) / 2 <= EXACT_PAIR_BUDGET) {
-        for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) out.push([nodes[i]!, nodes[j]!]);
+        for (let i = 0; i < n; i++) {
+            for (let j = i + 1; j < n; j++) out.push([nodes[i]!, nodes[j]!]);
+            yield;
+        }
         return out;
     }
     if (dims <= 0) return out;
@@ -110,6 +121,7 @@ export function exactPairCandidates(
             const members = buckets.get(key);
             if (members) members.push(node);
             else buckets.set(key, [node]);
+            yield;
         }
         for (const key of [...buckets.keys()].sort((a, b) => a - b)) {
             const members = buckets.get(key)!;
@@ -122,6 +134,7 @@ export function exactPairCandidates(
                     out.push([members[i]!, members[j]!]);
                     if (out.length >= budget) return out;
                 }
+                yield;
             }
         }
     }

@@ -1,5 +1,9 @@
 # Changelog — @seanhogg/builderforce-memory-mcp
 
+## 2026.10.114
+
+- Uses memory 2026.10.113 for knowledge search during index updates. Bonsai remains the default embedding model.
+
 ## 2026.10.106 — BREAKING
 
 ### BREAKING — one memory tool contract everywhere (MEM-G117)

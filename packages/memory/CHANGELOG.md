@@ -2,17 +2,44 @@
 
 ## Unreleased
 
+- Import `MemoryStore` from `@seanhogg/builderforce-memory/memory` to load only the store and its dependencies. The local MCP backend now uses this entry point.
+
+## 2026.10.114
+
+- Bonsai remains the default. Native hosts accept `r4`, browser hosts accept `r4-web`, and both retain `r1` and `r2` compatibility. Re-embed text into a separate index for each new revision. Keep existing indexes readable while rebuilding and preserve their original fingerprints.
+- `embedderChainFor(surface)` selects the appropriate history. For an explicit link use `embedderForHost(link, 'native' | 'web')` before checking `acceptedRevisions`. Qwen3-Embedding keeps its separate `r3` and `r3-web` recipes.
+- `./knowledge` and `./retrieval` export `engineEmbeddingRevision` for support records and `checkRecipe` for answers. Pass the reported revision to `declaredEmbedderFingerprint` after validation.
+
+## 2026.10.113
+
+- The new `knowledgeIndexHeader` export in `./knowledge` and `./retrieval` checks the stored embedding model and width without loading the cards.
+- Exact key matches stay first even when the embedding model gives its vector results extra weight.
+- Search keeps matching cards visible during compaction and drops cards removed while a search paused.
+
+### Added — `QWEN3_EMBEDDING`: Qwen3-Embedding 0.6B declared as an embedder, not yet the default (Builderforce OWN-G052)
+
+- New export `QWEN3_EMBEDDING` in `./knowledge` and `./retrieval`: the official Q8_0 file on the native `bfi` engine, 1,024 wide, last-token, normalised, revision `r3` only. `EMBEDDER_CHAIN` is unchanged and Bonsai stays the default.
+- Optional `EmbedderDeclaration.engineKey`: the engine's own name for the model in `support().embeddingModels`. A host reads only that entry for such a link. Bonsai has none.
+- Optional `ranking` (`DenseRanking`: `rrfK`, `vectorWeight`) on `EmbedderDeclaration` and `EmbedderPort`: the values a search fuses that model's vectors with. Without it the index's `rrfK` (60) and weight 1 hold, as before, so Bonsai's results are the same. It is used only when the vectors take part in the search. No storage format or digest change.
+- Making it the default is one edit: `QWEN3_EMBEDDING` first in `EMBEDDER_CHAIN`, Bonsai right after it. Hosts read the earlier default there to start from its index files.
+- Tests: `tests/qwen-embedding.test.ts`.
+
 ### Changed — the knowledge index does not hold its host's thread, and searches up to 200,000 cards exactly (Builderforce OWN-G042)
 
-- `compact(budget?)` and `search(q, { budget })` take a `CooperativeBudget` and pause by it inside their long loops: converting and coding the vectors, building and pruning the graph, building the lexical terms, scanning the codes. The bytes, the digest and the hits are the same as without a budget. A search that pauses drops a card removed meanwhile.
+- `compact(budget?)` and `search(q, { budget })` take a `CooperativeBudget` and pause by it inside their long loops: converting and coding the vectors, building and pruning the graph, building the lexical terms on a first search, scanning the codes. The bytes, the digest and the hits are the same as without a budget. A search that pauses drops a card removed meanwhile.
 - New `loadKnowledgeIndexCooperative(bytes, embedder, budget)` in `./knowledge` and `./retrieval`, and `digestCooperative(budget)` and `serializeCooperative(budget)` on the shipped index: the same outcome as their synchronous forms, in pauses. The two reads reject when the index changes between two pauses.
-- `DEFAULT_INDEX_PARAMS.exactBelow` is 200,000 (was 20,000). At 2,560 dims a graph cost about 34 ms per card to build in one block, and an exact int8 scan about 12 µs per card, so a graph pays for itself only after thousands of searches between two compactions.
-- An index stored with `exactBelow` 20,000 (the earlier default) takes 200,000 at its next `compact()`. Any other value is the caller's own and stays.
+- New `similarPairsCooperative(opts, budget)` on the shipped index: the pairs of `similarPairs`, in pauses. It rejects like the reads above. Both keep only the best `maxPairs` while they compare, instead of sorting every pair found in one block.
+- New `takeTermsFrom(other)` on the shipped index: an index about to replace `other` takes the lexical terms it has built, so its first search does not build them again and two sets are never held. Compaction builds no lexical terms.
+- `DEFAULT_INDEX_PARAMS.exactBelow` is 200,000 (was 20,000). At 2,560 dims a graph cost about 34 ms per card to build in one block, and an exact int8 scan about 12 µs per card, so a graph pays for itself only after thousands of searches between two compactions. The graph was measured up to 5,000 cards and the scan up to 80,000; figures above those are projections.
+- What `exactBelow` does: with fewer cards than that, `compact()` builds no graph and a dense search compares the query with every card; from that many on it builds the graph. **A search without a `budget` runs that comparison in one block: about 0.24 s at 20,000 cards of 2,560 dims and about 2.4 s at 200,000 (projected).** Pass `search(q, { budget })` on a thread that must stay free. To keep a graph from 20,000 cards on, pass `params: { exactBelow: 20_000 }` (or another value) when the index is created.
+- An index stored with `exactBelow` 20,000 (the earlier default) by a version before this one takes 200,000 at its next `compact()`, also when its caller had asked for 20,000: those files do not tell the two apart. An index created with 20,000 by this version keeps it, unless an earlier version writes the file in between. Any other value is the caller's own and stays.
+- A write, a compaction or `takeTermsFrom` that lands while a search, a compaction or a cooperative read waits is safe: the waiting call goes on with the snapshot, terms and vectors it began with, a card removed meanwhile is no hit, and a read of the whole state rejects.
+- `EmbedderPort.embed` hands its vectors over: the index keeps a unit vector without a copy, so an embedder must not write to a returned array again.
 - Compaction holds one copy of the vectors instead of the raw and the unit ones, and drops each as it is coded.
 - The int8 dot product is unrolled; its results are the same integers.
 - `similarPairs` over 20,000 cards or more uses more blocks (and a budget of 8 candidates per card), so the pairs come from the whole index instead of its first blocks. Below 20,000 nothing changes.
-- No serialization change: `exactBelow` was already in the file, version 2. An older package reads a new file and follows the value stored in it. The digest covers the params, so an index has another digest once it takes the new value.
-- Tests: `tests/knowledge-index.cooperative.test.ts`, `tests/knowledge-index.exact.test.ts`.
+- The file format stays at version 2: `exactBelow` was already in it. Only an index created with exactly 20,000 has one more byte at its end, which older packages do not read. An older package reads a new file and follows the value stored in it. The digest covers the params, so an index has another digest once it takes the new value.
+- Tests: `tests/knowledge-index.cooperative.test.ts`, `tests/knowledge-index.interleaved.test.ts`, `tests/knowledge-index.exact.test.ts`.
 
 ### Added — `EmbedderDeclaration.acceptedRevisions`: the embedding revisions a link's engine may report
 

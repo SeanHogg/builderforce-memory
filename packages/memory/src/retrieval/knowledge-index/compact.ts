@@ -15,10 +15,12 @@
  * whose fingerprint differs from the stored one is never mixed in: compaction
  * drops every stored vector and code and re-embeds all cards under it.
  *
- * With a budget every step pauses when it is due, down to one card at a time, and
- * the terms of the lexical tier are built here too, so the first search after it
- * does not build them in one block. The new snapshot is published at the end, in
- * one step; the bytes are the same with and without a budget.
+ * With a budget every step pauses when it is due, down to one card at a time. The
+ * new snapshot is published at the end, in one step; the bytes are the same with and
+ * without a budget. The lexical terms are not built here: while a rebuilt index
+ * waits to replace the live one, both would hold a full set (`takeTermsFrom`).
+ *
+ * `changed` is told in the same step as each change, so a cooperative read never goes on over a half-seen one.
  */
 
 import { compareIds } from '../order.js';
@@ -38,9 +40,11 @@ async function codeDocs(
     budget: CooperativeBudget | undefined,
 ): Promise<{ codes: Int8Array[]; scale: number }> {
     const old = state.compacted;
+    // Read with the codes it belongs to: another compaction may publish its own during the waits.
+    const codedAt = state.scale;
     const codes = docs.map((d) => {
         const node = graphNode(state, d.id);
-        return node >= 0 && state.scale > 0 ? old!.codes[node] : undefined;
+        return node >= 0 && codedAt > 0 ? old!.codes[node] : undefined;
     });
     // Dropped one by one below, as each card is coded.
     const floats: Array<Float32Array | undefined> = docs.map((d, i) => (codes[i] ? undefined : d.vec));
@@ -49,7 +53,7 @@ async function codeDocs(
     missing.forEach((i, j) => { floats[i] = made[j]; });
     made.length = 0;
 
-    let scale = state.scale;
+    let scale = codedAt || state.scale;
     if (scale === 0) {
         let maxAbs = 0;
         for (const vec of floats) {
@@ -70,8 +74,10 @@ export async function compactState(
     state: IndexState,
     embedder: EmbedderPort | undefined,
     cache: EmbeddingCache | undefined,
+    changed: () => void,
     budget?: CooperativeBudget,
 ): Promise<void> {
+    changed();
     // Nothing to code with: exact and lexical need no compaction, and a stored
     // graph of another fingerprint is kept for an embedder that matches it.
     if (!embedder || !cache) return;
@@ -80,7 +86,8 @@ export async function compactState(
         state.dims = embedder.dims;
         state.scale = 0;
         state.compacted = null;
-        for (const doc of state.docs.values()) doc.vec = undefined;
+        for (const doc of state.pending) doc.vec = undefined;
+        state.pending.clear();
     }
 
     const ids = [...state.docs.keys()].sort(compareIds);
@@ -91,12 +98,11 @@ export async function compactState(
     }
 
     const { codes, scale } = await codeDocs(state, docs, cache, budget);
-    const params = currentParams(state.params);
+    const params = currentParams(state);
     const mode = modeFor(params, ids.length);
     const { graph, hubs } = mode === 'graph'
         ? await buildGraph(ids, codes, params, budget)
         : { graph: EMPTY_GRAPH, hubs: new Uint8Array(ids.length) };
-    if (budget) await state.lexical.build(budget);
 
     state.params = params;
     state.scale = scale;
@@ -109,5 +115,9 @@ export async function compactState(
         graph,
         nodeOf: new Map(ids.map((id, i) => [id, i])),
     };
-    for (const doc of docs) doc.vec = undefined;
+    for (const doc of docs) {
+        doc.vec = undefined;
+        state.pending.delete(doc);
+    }
+    changed();
 }

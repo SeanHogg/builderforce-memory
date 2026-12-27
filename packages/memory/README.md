@@ -205,6 +205,14 @@ similar?: (ids: string[], texts?: ReadonlyMap<string, string>) => Promise<Simila
 
 `ids` are the pending claim refs, sorted. `texts` maps each ref to its claim text (`subject predicate object`), so a host can embed the claims without re-reading facts. A `SimilarPair` is `{ a, b, similarity }`. A port that accepts only `ids` keeps working. Typically the port upserts the claims into a `KnowledgeIndex` (exported from the same subpath) and returns its `similarPairs(...)`.
 
+### Exact search or a graph (`exactBelow`)
+
+`createKnowledgeIndex({ embedder, params: { exactBelow } })` decides how a compacted index finds its dense candidates. With fewer than `exactBelow` cards (default 200,000) `compact()` builds no graph and a search compares the query with every card's int8 code. From `exactBelow` cards on it builds an HNSW graph. At 2,560 dims the graph costs about 34 ms per card at every compaction, and the comparison about 12 µs per card at every search.
+
+- **A search without a budget blocks its thread for the whole comparison**: about 0.24 s at 20,000 cards, about 2.4 s at 200,000 (projected from measurements up to 80,000). Where that matters, pass `search(q, { budget })` a `CooperativeBudget`: `due()` says when to stop for a moment, `pause()` hands the thread back. The hits are the same.
+- To keep a graph for a smaller index, pass a lower `exactBelow` when you create it, for example `20_000`, the default up to 2026.10.112. `0` always builds the graph.
+- An index stored by one of those earlier versions with 20,000 takes the current default at its next `compact()`, whether its caller chose the value or not: the file does not say. Create it again with `exactBelow: 20_000`, or with any other value, to keep a graph.
+
 ### Re-extracting one file
 
 A host watching edits does not need a review to refresh a single file:

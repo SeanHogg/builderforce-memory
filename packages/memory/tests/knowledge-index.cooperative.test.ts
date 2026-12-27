@@ -124,7 +124,9 @@ describe('an index stored with the earlier exactBelow', () => {
     const digestOf = async (params: Partial<IndexParams>): Promise<string> => {
         const index = createKnowledgeIndex({ params });
         await index.upsert(makeDocs(20));
-        const loaded = loadKnowledgeIndex(index.serialize(), makeEmbedder(16));
+        // As the version of that default wrote it: without the last byte, which says that a caller asked for the value.
+        const bytes = index.serialize().subarray(0, params.exactBelow === 20_000 ? -1 : undefined);
+        const loaded = loadKnowledgeIndex(bytes, makeEmbedder(16));
         expect(loaded.digest()).toBe(index.digest());
         await loaded.compact();
         return loaded.digest();
@@ -150,4 +152,75 @@ describe('pair blocking on a large index', () => {
         expect(twins.filter((lo) => !found.has(`${lo}:${lo + half}`))).toEqual([]);
         expect(found.size).toBeLessThanOrEqual(8 * codes.length);
     }, 30_000);
+});
+
+describe('the pairs of a large index', () => {
+    it.each<[string, Partial<IndexParams>]>([['exact', {}], ['graph', { m: 8, efConstruction: 48, exactBelow: 0 }]])(
+        'regression: %s mode finds them in pauses, the same ones in the same order, capped or not', async (_, params) => {
+            const docs = makeDocs(120);
+            const index = await buildIndex(docs, makeEmbedder(16), params);
+            const all = index.similarPairs({ minSimilarity: -1, maxPairs: Number.MAX_SAFE_INTEGER });
+            expect(all.length).toBeGreaterThan(50);
+            for (const maxPairs of [Number.MAX_SAFE_INTEGER, 50, 1]) {
+                const budget = always();
+                expect(await index.similarPairsCooperative({ minSimilarity: -1, maxPairs }, budget)).toEqual(all.slice(0, maxPairs));
+                expect(budget.pauses).toBeGreaterThanOrEqual(docs.length);
+                expect(index.similarPairs({ minSimilarity: -1, maxPairs })).toEqual(all.slice(0, maxPairs));
+            }
+        });
+
+    it('regression: refuses the pairs when the index changed under them', async () => {
+        const index = await buildIndex(makeDocs(50), makeEmbedder(16), {});
+        const removing = always(() => { if (removing.pauses === 10) index.remove([index.ids()[0]!]); });
+        await expect(index.similarPairsCooperative({ minSimilarity: 0, maxPairs: 10 }, removing)).rejects.toThrow(/changed while/);
+    });
+});
+
+describe('the lexical terms of a rebuilt index', () => {
+    const lexical = { k: 10, tiers: ['lexical' as const] };
+    /** An index over `docs` whose terms are built, with the tokenizing its searches cost from here on. */
+    const pausesOfSearch = async (index: ReturnType<typeof createKnowledgeIndex>, q: string): Promise<number> => {
+        const budget = always();
+        await index.search(q, { ...lexical, budget });
+        return budget.pauses;
+    };
+
+    it('regression: compaction does not build them, so a rebuild does not hold two sets', async () => {
+        const docs = makeDocs(60);
+        const index = createKnowledgeIndex({ embedder: makeEmbedder(16) });
+        await index.upsert(docs);
+        await index.compact(always());
+        expect(await pausesOfSearch(index, makeQueries(1)[0]!)).toBe(docs.length);
+    });
+
+    it('regression: takeTermsFrom hands the built ones over, so the replacement\'s first search builds none', async () => {
+        const docs = makeDocs(60);
+        const [q] = makeQueries(1);
+        const live = await buildIndex(docs, makeEmbedder(16), {});
+        const hits = await live.search(q!, lexical);
+        const next = loadKnowledgeIndex(live.serialize(), makeEmbedder(16));
+        next.takeTermsFrom(live);
+        expect(await pausesOfSearch(next, q!)).toBe(0);
+        expect(await next.search(q!, lexical)).toEqual(hits);
+        // The replaced index still answers, by building its own again.
+        expect(await pausesOfSearch(live, q!)).toBe(docs.length);
+        expect(await live.search(q!, lexical)).toEqual(hits);
+    });
+
+    it('takeTermsFrom builds what the two do not share, and a write to one never reaches the other', async () => {
+        const docs = makeDocs(60);
+        const live = await buildIndex(docs, makeEmbedder(16), {});
+        await live.search(makeQueries(1)[0]!, lexical);
+        const cards = [...docs.slice(5, 58), { ...docs[58]!, text: docs[0]!.text }, { id: 'src:new', text: docs[1]!.text }];
+        const next = await buildIndex(cards, makeEmbedder(16), {});
+        const alone = await buildIndex(cards, makeEmbedder(16), {});
+        next.takeTermsFrom(live);
+        next.remove([docs[10]!.id]);
+        alone.remove([docs[10]!.id]);
+        const before = await buildIndex(docs, makeEmbedder(16), {});
+        for (const q of makeQueries(8)) {
+            expect(await next.search(q, lexical)).toEqual(await alone.search(q, lexical));
+            expect(await live.search(q, lexical)).toEqual(await before.search(q, lexical));
+        }
+    });
 });
