@@ -32,6 +32,19 @@ These are local Windows medians before and after the final pass. Wall times vary
 
 The empty-store measurement rose by 14 ms. The largest gain came from replaying a snapshot into an empty store in one transaction when it fits the cap. Oversized snapshots still use the per-entry eviction policy.
 
+## Exact similarity search
+
+For large indexes, the search records each node's position in each completed blocking table. Positions include padding between buckets so a distance check identifies pairs already scored. This replaces a set with one entry per candidate pair.
+
+Run `node --expose-gc scripts/bench-similar-pairs.mjs` after building the memory package. The benchmark requests ten results from deterministic 32-dimensional codes. These local medians come from five runs per version on Node 26.13.0, alternating the old implementation (`5a4627f`) with the new one on the same inputs.
+
+| Cards | Old time | New time | Old extra memory | New extra memory |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 377 ms | 179 ms | 21.12 MiB | 6.38 MiB |
+| 40,000 | 1,638 ms | 627 ms | 53.78 MiB | 20.20 MiB |
+
+Memory is the largest observed increase in heap plus array buffers, sampled every 128 generator steps. Sampling can miss peaks, and timings include sampling overhead. Both versions returned identical result hashes. A separate comparison matched all 1,236,958 candidate pairs in order across eight fixtures with sparse node IDs.
+
 ## What the zero covers
 
 The rules match source patterns. In particular, sync-io checks direct named calls. It does not follow function references through adapters. Existing synchronous APIs for the installer, standalone hook, experience store, archive, injected filesystems and explicit cache flush can still block. A debounced cache save writes the temporary file asynchronously and publishes with a synchronous rename so a shutdown flush cannot be overwritten by an older pending save. Full JSON parsing and serialization still consume CPU.

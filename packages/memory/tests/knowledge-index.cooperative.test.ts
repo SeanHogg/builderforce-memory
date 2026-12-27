@@ -7,7 +7,7 @@
 import type { CooperativeBudget } from '../src/knowledge/cooperative.js';
 import { createKnowledgeIndex, loadKnowledgeIndex, loadKnowledgeIndexCooperative, DEFAULT_INDEX_PARAMS, type IndexParams } from '../src/retrieval/knowledge-index/index.js';
 import { EMBED_BATCH, EmbeddingCache } from '../src/retrieval/knowledge-index/embeddings.js';
-import { exactPairCandidates, PAIR_BLOCK_GROWS_FROM } from '../src/retrieval/knowledge-index/scan.js';
+import { exactPairCandidates, PAIR_BLOCK_GROWS_FROM, PAIR_BLOCK_WINDOW } from '../src/retrieval/knowledge-index/scan.js';
 import { buildIndex, makeDocs, makeEmbedder, makeQueries, rng } from './knowledge-index.fixture.js';
 
 /** Due at every look; `onPause` runs in each pause. */
@@ -141,6 +141,28 @@ describe('an index stored with the earlier exactBelow', () => {
 });
 
 describe('pair blocking on a large index', () => {
+    it('keeps stable order and emits each window pair once across repeated and overlapping tables', () => {
+        // The ten-bit tables alternate between parity buckets and one shared
+        // bucket. Sparse ids ensure ranks are relative to the selected nodes.
+        const nodes = Array.from({ length: 800 }, (_, i) => 3 * i + 1);
+        const codes: Array<Int8Array | undefined> = [];
+        for (const [i, node] of nodes.entries()) {
+            const code = new Int8Array(20);
+            code[0] = i % 2;
+            codes[node] = code;
+        }
+        const actual = exactPairCandidates(codes, nodes, 20);
+        const expected = new Set<number>();
+        for (const bucket of [nodes.filter((_, i) => i % 2 === 0), nodes.filter((_, i) => i % 2 === 1), nodes]) {
+            for (let i = 0; i < bucket.length; i++) {
+                for (const other of bucket.slice(i + 1, i + 1 + PAIR_BLOCK_WINDOW)) {
+                    expected.add(bucket[i]! * codes.length + other);
+                }
+            }
+        }
+        expect(actual.map(([a, b]) => a * codes.length + b)).toEqual([...expected]);
+    });
+
     it('regression: twins anywhere in the index are candidates, not only those in the first buckets', () => {
         const dims = 160;
         const half = PAIR_BLOCK_GROWS_FROM;

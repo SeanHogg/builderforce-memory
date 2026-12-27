@@ -116,32 +116,81 @@ export function* visitExactPairs(
     }
     if (dims <= 0) return;
     const { bits: width, budget } = blocking(n);
-    const seen = new Set<number>();
+    const bucketCount = 2 ** width;
+    const ends = new Uint32Array(bucketCount);
+    const members = new Uint32Array(n);
+    const previous: Array<Uint32Array | Float64Array> = [];
+    let emitted = 0;
     for (let t = 0; t < PAIR_BLOCK_TABLES; t++) {
         const bits = blockDims(t, dims, width);
-        const buckets = new Map<number, number[]>();
-        for (const node of nodes) {
-            const code = codes[node]!;
-            let key = 0;
-            for (const d of bits) key = key * 2 + ((code[d] ?? 0) > 0 ? 1 : 0);
-            const members = buckets.get(key);
-            if (members) members.push(node);
-            else buckets.set(key, [node]);
-            yield;
-        }
-        for (const key of [...buckets.keys()].sort((a, b) => a - b)) {
-            const members = buckets.get(key)!;
-            for (let i = 0; i < members.length; i++) {
-                const end = Math.min(members.length, i + 1 + PAIR_BLOCK_WINDOW);
-                for (let j = i + 1; j < end; j++) {
-                    const pairKey = members[i]! * codes.length + members[j]!;
-                    if (seen.has(pairKey)) continue;
-                    seen.add(pairKey);
-                    visit(members[i]!, members[j]!);
-                    if (seen.size >= budget) return;
+        const rank = yield* rankBuckets(codes, nodes, bits, ends, members);
+        // Bound both empty-bucket work and pair comparisons between pauses.
+        let start = 0, work = 0;
+        for (const stop of ends) {
+            if (++work >= SCAN_SLICE) { yield; work = 0; }
+            for (let i = start; i < stop; i++) {
+                const lo = members[i]!;
+                const end = Math.min(stop, i + 1 + PAIR_BLOCK_WINDOW);
+                if (work + end - i > SCAN_SLICE) { yield; work = 0; }
+                work += end - i;
+                candidate: for (let j = i + 1; j < end; j++) {
+                    const hi = members[j]!;
+                    // Every previous table ran to completion. Each bucket is
+                    // stable, so a negative difference implies different buckets.
+                    for (let k = 0; k < previous.length; k++) {
+                        const prior = previous[k]!;
+                        const distance = prior[hi]! - prior[lo]!;
+                        if (distance > 0 && distance <= PAIR_BLOCK_WINDOW) continue candidate;
+                    }
+                    visit(nodes[lo]!, nodes[hi]!);
+                    if (++emitted >= budget) return;
                 }
-                yield;
             }
+            start = stop;
         }
+        previous.push(rank);
     }
+}
+
+/** Count and order one table. Reuse the bucket key array for each node's final rank. */
+function* rankBuckets(
+    codes: ReadonlyArray<Int8Array | undefined>,
+    nodes: readonly number[],
+    bits: readonly number[],
+    ends: Uint32Array,
+    members: Uint32Array,
+): Steps<Uint32Array | Float64Array> {
+    const n = nodes.length;
+    // Stable counting sort keeps the original ascending bucket and node order.
+    // Use positions in nodes, which may be a sparse subset of the index.
+    const rank = n + ends.length * PAIR_BLOCK_WINDOW <= 2 ** 32
+        ? new Uint32Array(n) : new Float64Array(n);
+    ends.fill(0);
+    for (let i = 0; i < n; i++) {
+        const code = codes[nodes[i]!]!;
+        let key = 0;
+        for (let bit = 0; bit < bits.length; bit++) {
+            key = key * 2 + (code[bits[bit]!]! > 0 ? 1 : 0);
+        }
+        rank[i] = key;
+        ends[key]!++;
+        if (i % SCAN_SLICE === 0) yield;
+    }
+    let offset = 0;
+    for (let key = 0; key < ends.length; key++) {
+        const count = ends[key]!;
+        ends[key] = offset;
+        offset += count;
+        if (key % SCAN_SLICE === 0) yield;
+    }
+    for (let i = 0; i < n; i++) {
+        const key = rank[i]!;
+        const slot = ends[key]!++;
+        members[slot] = i;
+        // Insert a virtual window of padding between buckets. Two nodes
+        // were paired iff their ranks differ by at most one window.
+        rank[i] = slot + key * PAIR_BLOCK_WINDOW;
+        if (i % SCAN_SLICE === 0) yield;
+    }
+    return rank;
 }

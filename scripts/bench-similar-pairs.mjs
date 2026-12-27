@@ -5,7 +5,12 @@ import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 
 if (!global.gc) throw new Error('Use node --expose-gc');
-for (const [mode, count] of [['exact', 700], ['exact', 10000], ['graph', 10000]]) {
+// Include typed-array backing stores, which V8 accounts outside heapUsed.
+function memoryBytes() {
+    const { heapUsed, arrayBuffers } = process.memoryUsage();
+    return heapUsed + arrayBuffers;
+}
+for (const [mode, count] of [['exact', 700], ['exact', 10000], ['exact', 40000], ['graph', 10000]]) {
     const dims = 32;
     let seed = 42;
     const ids = Array.from({ length: count }, (_, i) => String(i).padStart(6, '0'));
@@ -26,13 +31,13 @@ for (const [mode, count] of [['exact', 700], ['exact', 10000], ['graph', 10000]]
     let digest;
     for (let run = 0; run < 5; run++) {
         global.gc();
-        const initial = process.memoryUsage().heapUsed;
+        const initial = memoryBytes();
         let peak = initial;
         const start = performance.now();
         const steps = similarPairSteps(state, { minSimilarity: -1, maxPairs: 10 });
         let result = steps.next();
         for (let i = 0; !result.done; i++) {
-            if (i % 128 === 0) peak = Math.max(peak, process.memoryUsage().heapUsed);
+            if (i % 128 === 0) peak = Math.max(peak, memoryBytes());
             result = steps.next();
         }
         times.push(performance.now() - start);
@@ -43,5 +48,5 @@ for (const [mode, count] of [['exact', 700], ['exact', 10000], ['graph', 10000]]
         assert.equal(hash, digest);
     }
     const median = values => values.sort((a,b) => a - b)[2].toFixed(2);
-    console.log({ mode, count, medianMs: median(times), sampledHeapDeltaMiB: median(heaps), digest });
+    console.log({ mode, count, medianMs: median(times), sampledHeapAndBuffersMiB: median(heaps), digest });
 }
