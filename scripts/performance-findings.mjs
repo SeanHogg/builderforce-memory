@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { checkBudgets } from './performance-budgets.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const packages = pathToFileURL(resolve(process.argv[2] ?? resolve(repo, '../Builderforce.ai'), 'packages') + '/');
@@ -45,7 +46,7 @@ for (const name of fs.globSync('packages/*/src/**/*.ts', { cwd: repo }).sort()) 
     after.set(path, { path, text: fs.readFileSync(resolve(repo, path), 'utf8') });
 }
 const input = { registries, after, before: new Map(), changed: [...after.values()] };
-let total = 0;
+let total = checkBudgets();
 for (const key of ['ioInLoop', 'syncIo', 'unboundedQuery', 'cacheBypass', 'nestedIteration',
     'superlinearInLoop', 'regexRedos', 'bundleWeight', 'renderHot']) {
     const folder = key === 'ioInLoop' || key === 'syncIo' ? 'rules/' : 'rules/performance/';

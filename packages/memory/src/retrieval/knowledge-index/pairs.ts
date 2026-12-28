@@ -31,16 +31,31 @@ export interface SimilarPairsOptions {
     idPrefix?: string;
 }
 
+/** First position where a monotone predicate becomes true, or length. */
+function boundary(length: number, atOrAfter: (i: number) => boolean): number {
+    let lo = 0, hi = length;
+    while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (atOrAfter(mid)) hi = mid;
+        else lo = mid + 1;
+    }
+    return lo;
+}
+
 /** Stream graph edges. Reciprocal edges and upper layers can repeat a pair. */
 function* visitGraphPairs(
-    c: Compacted, usable: (node: number) => boolean, visit: (lo: number, hi: number) => void,
+    c: Compacted, first: number, limit: number,
+    usable: (node: number) => boolean, visit: (lo: number, hi: number) => void,
 ): Steps<void> {
     // Walk the CSR rows directly. Sparse upper layers contain only a subset
     // of nodes, so probing every node on each layer wastes binary searches.
     for (const layer of c.graph.layers) {
-        for (let row = 0; row + 1 < layer.offsets.length; row++) {
+        const nodes = layer.nodes;
+        const start = nodes && first > 0 ? boundary(nodes.length, i => nodes[i]! >= first) : first;
+        for (let row = start; row + 1 < layer.offsets.length; row++) {
+            const a = nodes?.[row] ?? row;
+            if (a >= limit) break;
             yield;
-            const a = layer.nodes?.[row] ?? row;
             if (!usable(a)) continue;
             const end = layer.offsets[row + 1]!;
             for (let i = layer.offsets[row]!; i < end; i++) {
@@ -64,14 +79,23 @@ export function* similarPairSteps(state: IndexState, opts: SimilarPairsOptions):
     const c = state.compacted;
     if (!c || opts.maxPairs <= 0) return [];
     const prefix = opts.idPrefix ?? '';
+    // Compaction sorts IDs by code unit. Prefix matches form a contiguous
+    // range, including prefixes ending in the maximum code unit.
+    const ids = c.ids;
+    const first = prefix ? boundary(ids.length, i => ids[i]! >= prefix) : 0;
+    const limit = prefix ? boundary(ids.length, i => i >= first && !ids[i]!.startsWith(prefix)) : ids.length;
+    if (limit - first < 2) return [];
     const usable = (node: number) =>
-        !!c.codes[node] && c.ids[node]!.startsWith(prefix) && isLiveNode(state, c, node);
+        node >= first && node < limit && !!c.codes[node] && isLiveNode(state, c, node);
     const best = new BinaryHeap<RankedPair>((x, y) => comparePairs(x, y) > 0);
     // A discarded pair cannot beat the cutoff later. Only pairs still on the
     // heap need deduplication, and the exact enumerator already emits unique pairs.
     const retained = c.mode === 'exact' ? undefined : new Set<number>();
-    const norms = new Float64Array(c.ids.length).fill(-1);
-    const normOf = (node: number): number => (norms[node]! >= 0 ? norms[node]! : (norms[node] = normInt8(c.codes[node]!)));
+    const norms = new Float64Array(limit - first).fill(-1);
+    const normOf = (node: number): number => {
+        const index = node - first;
+        return norms[index]! >= 0 ? norms[index]! : (norms[index] = normInt8(c.codes[node]!));
+    };
     const visit = (lo: number, hi: number) => {
         const key = lo * c.ids.length + hi;
         if (retained?.has(key)) return;
@@ -91,13 +115,13 @@ export function* similarPairSteps(state: IndexState, opts: SimilarPairsOptions):
     };
     if (c.mode === 'exact') {
         const nodes: number[] = [];
-        for (let node = 0; node < c.ids.length; node++) {
+        for (let node = first; node < limit; node++) {
             if (usable(node)) nodes.push(node);
             yield;
         }
         yield* visitExactPairs(c.codes, nodes, state.dims, visit);
     } else {
-        yield* visitGraphPairs(c, usable, visit);
+        yield* visitGraphPairs(c, first, limit, usable, visit);
     }
     // Taken out worst first, in steps: a review keeps every pair, and sorting them is one block.
     const pairs = new Array<SimilarPair>(best.size);

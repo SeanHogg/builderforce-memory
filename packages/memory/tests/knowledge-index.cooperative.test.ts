@@ -177,6 +177,20 @@ describe('pair blocking on a large index', () => {
 });
 
 describe('the pairs of a large index', () => {
+    it.each([0, 1000])('matches exhaustive prefix filtering at exactBelow %i', async exactBelow => {
+        const ids = ['a', 'aa', 'b', 'b\uffff', 'b\uffff0', 'b\uffff1', 'c', 'za', 'zb'];
+        const docs = makeDocs(ids.length).map((doc, i) => ({ ...doc, id: ids[i]! }));
+        const index = await buildIndex(docs, makeEmbedder(16), { exactBelow, m: 8 });
+        index.remove(['b\uffff0']);
+        const opts = { minSimilarity: -1, maxPairs: 100 };
+        const all = index.similarPairs(opts);
+        expect(all.length).toBeGreaterThan(0);
+        for (const idPrefix of ['a', 'b', 'b\uffff', 'c', 'd', 'z', 'zz']) {
+            const expected = all.filter(({ a, b }) => a.startsWith(idPrefix) && b.startsWith(idPrefix));
+            expect(await index.similarPairsCooperative({ ...opts, idPrefix }, always())).toEqual(expected);
+        }
+    });
+
     it.each<[string, Partial<IndexParams>]>([['exact', {}], ['graph', { m: 8, efConstruction: 48, exactBelow: 0 }]])(
         'regression: %s mode finds them in pauses, the same ones in the same order, capped or not', async (_, params) => {
             const docs = makeDocs(120);

@@ -15,10 +15,23 @@ The nine Run Delta performance rules reported **0 findings across 505 files** in
 
 Run `pnpm build` first. The performance scan requires Node 22.15 or later and the Builderforce.ai source checkout beside this repository. Supply the checkout as the first argument if it lives elsewhere.
 
-- `node scripts/performance-findings.mjs` scans `packages/*/src/**/*.ts` excluding `*.test.ts`. It uses the default registries, an empty before map and the full source set marked changed. It prints every rule count and exits unsuccessfully if any finding remains.
+- `pnpm performance:check` runs the deterministic runtime checks in CI and locally. It only needs this checkout and a fresh build. Use Node 24 as in CI.
+- `node scripts/performance-findings.mjs` combines the runtime checks with nine Run Delta rules over `packages/*/src/**/*.ts` excluding `*.test.ts`. It uses the default registries, an empty before map and the full source set marked changed. It exits unsuccessfully if any finding remains.
 - `pnpm bench:startup` measures five fresh processes per snapshot size with semantic recall disabled. The heap measurement follows a forced garbage collection.
 - `node scripts/bench-file-transaction.mjs` times 5,000 journaled overwrites and reverse-order acknowledgement. The median covers three fresh in-memory documents and excludes disk I/O.
 - `node scripts/bench-node-storage.mjs` opens two native adapters on one temporary file, verifies 40 durable writes and checks recovery from a torn main file. It exercises the default Node promises implementation.
+
+## Runtime checks for agents
+
+Run `pnpm build` after source changes. The probes use compiled code in a fresh Node process. Both commands print the measurements and a finding total. A result mismatch also fails the run.
+
+- `startup-module-count` counts distinct file URLs loaded while creating the local backend with semantic recall disabled. The limit is 76. When it grows, inspect re-exported modules pulled in by imports. Using direct imports in SemanticRecall reduced the count from 111 to 76.
+- `filtered-query-bytes` counts bytes requested through numeric-length typed-array constructors during a query. Fixture construction, ordinary JS allocations and existing buffer views are outside this measurement.
+- `filtered-query-steps` counts cooperative yields. This catches scans that still visit unrelated rows after allocations are fixed. It cannot detect work hidden between yields.
+
+For both query checks, ten matching IDs stay fixed while unrelated IDs grow from 200 to 100,000. Neither counter may increase. The probes verify every returned pair, including a unique edge on a sparse graph layer. Both modes now request 80 bytes at either size. Exact search yields 20 times and graph search yields 13 times.
+
+To cover another operation, add a small and large fixture in `scripts/performance-probes.mjs`, hold the selected work constant, and assert the output against an independent expectation. Add the measurements to `queries` with a distinct mode. Run the check against the old build to demonstrate the finding, then rebuild and verify the fix. Keep elapsed time and garbage collection observations in benchmarks.
 
 ## Startup measurements
 

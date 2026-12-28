@@ -13,7 +13,9 @@
  */
 
 import { tokenize, jaccardSimilarity } from '../similarity/index.js';
-import { hybridRetrieve, denseSearch, HnswIndex, type RetrievalCandidate, type HybridRetrieveOptions } from '../retrieval/index.js';
+import type { RetrievalCandidate, HybridRetrieveOptions } from '../retrieval/index.js';
+import { hybridRetrieve } from '../retrieval/HybridRetriever.js';
+import { denseSearch, HnswIndex } from '../retrieval/hnsw.js';
 import { compareScoreThenId } from '../retrieval/order.js';
 import type { MemoryEntry, RankedRecall, ScoredMemory, SSMRuntimeRef } from './types.js';
 

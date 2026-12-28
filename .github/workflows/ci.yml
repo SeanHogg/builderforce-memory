@@ -17,6 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: Deterministic performance budgets
+            run: pnpm performance:check
           - name: Test (engine, mcp)
             run: pnpm --filter @seanhogg/builderforce-memory-engine --filter @seanhogg/builderforce-memory-mcp test
           # Enforce the coverage ratchet (memory package). The floor is set in
