@@ -18,7 +18,8 @@ jobs:
       matrix:
         include:
           - name: Deterministic performance budgets
-            run: pnpm performance:check
+            agentTools: true
+            run: pnpm performance:check .agent-tools
           - name: Test (engine, mcp)
             run: pnpm --filter @seanhogg/builderforce-memory-engine --filter @seanhogg/builderforce-memory-mcp test
           # Enforce the coverage ratchet (memory package). The floor is set in
@@ -59,6 +60,16 @@ jobs:
       # plugin check imports the built memory-mcp.
       - name: Build (core then runtime)
         run: pnpm build
+
+      - name: Check out shared Agent Tools runtime scanner
+        if: matrix.agentTools
+        uses: actions/checkout@v7
+        with:
+          repository: SeanHogg/Builderforce.ai
+          ref: 5183b5b1b18231368b09f5e35c2df9ed97803355
+          path: .agent-tools
+          sparse-checkout: packages/agent-tools/src/scan
+          persist-credentials: false
 
       - name: ${{ matrix.name }}
         run: ${{ matrix.run }}

@@ -15,7 +15,7 @@ The nine Run Delta performance rules reported **0 findings across 505 files** in
 
 Run `pnpm build` first. The performance scan requires Node 22.15 or later and the Builderforce.ai source checkout beside this repository. Supply the checkout as the first argument if it lives elsewhere.
 
-- `pnpm performance:check` runs the deterministic runtime checks in CI and locally. It only needs this checkout and a fresh build. Use Node 24 as in CI.
+- `pnpm performance:check` runs the deterministic runtime checks in CI and locally. Use Node 24 and a fresh build. Supply a checkout with the shared runtime scanner using `pnpm performance:check ../Builderforce.ai`. CI checks out a pinned revision of the shared scan directory.
 - `node scripts/performance-findings.mjs` combines the runtime checks with nine Run Delta rules over `packages/*/src/**/*.ts` excluding `*.test.ts`. It uses the default registries, an empty before map and the full source set marked changed. It exits unsuccessfully if any finding remains.
 - `pnpm bench:startup` measures five fresh processes per snapshot size with semantic recall disabled. The heap measurement follows a forced garbage collection.
 - `node scripts/bench-file-transaction.mjs` times 5,000 journaled overwrites and reverse-order acknowledgement. The median covers three fresh in-memory documents and excludes disk I/O.
@@ -31,7 +31,7 @@ Run `pnpm build` after source changes. The probes use compiled code in a fresh N
 
 For both query checks, ten matching IDs stay fixed while unrelated IDs grow from 200 to 100,000. Neither counter may increase. The probes verify every returned pair, including a unique edge on a sparse graph layer. Both modes now request 80 bytes at either size. Exact search yields 20 times and graph search yields 13 times.
 
-To cover another operation, add a small and large fixture in `scripts/performance-probes.mjs`, hold the selected work constant, and assert the output against an independent expectation. Add the measurements to `queries` with a distinct mode. Run the check against the old build to demonstrate the finding, then rebuild and verify the fix. Keep elapsed time and garbage collection observations in benchmarks.
+To cover another operation, add a small and large fixture in `scripts/performance-probes.mjs`, hold the selected work constant, and assert the output against an independent expectation. Export a query with a distinct name, two sizes, and a prepare function returning run and verify callbacks. The measurement code, rules and tests live in [shared Agent Tools](https://github.com/SeanHogg/Builderforce.ai/tree/main/packages/agent-tools). Agents can pass the printed `metrics` to `analyze_run_efficiency` as `performance.runtime`. Run the check against the old build to demonstrate the finding, then rebuild and verify the fix. Keep elapsed time and garbage collection observations in benchmarks.
 
 ## Startup measurements
 
