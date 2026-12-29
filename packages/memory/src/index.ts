@@ -146,6 +146,9 @@ export {
     reciprocalRankFusion,
     maximalMarginalRelevance,
     hybridRetrieve,
+    entityArm,
+    extractEntities,
+    parseTimeWindow,
 } from './retrieval/index.js';
 export type {
     Chunk,
@@ -161,6 +164,7 @@ export type {
     HybridQuery,
     HybridRetrieveOptions,
     HybridHit,
+    TimeWindow,
 } from './retrieval/index.js';
 
 // ── Telemetry (granular tracing + LLM-native metrics + cost-per-request) ──────
@@ -397,6 +401,8 @@ export type {
 
 // ── Memory ────────────────────────────────────────────────────────────────────
 export { MemoryStore }  from './memory/MemoryStore.js';
+export { packToTokenBudget } from './memory/tokenBudget.js';
+export type { FactVersion } from './storage/types.js';
 export type {
     MemoryEntry,
     MemoryStoreOptions,
@@ -405,6 +411,8 @@ export type {
     RecallMethod,
     ScoredMemory,
     RankedRecall,
+    RankedRecallOptions,
+    FactHistoryEntry,
 } from './memory/MemoryStore.js';
 
 // ── Cognition (Evermind — Write-Through Cognition) ────────────────────────────
@@ -417,6 +425,9 @@ export {
     sanitizeRecalledFact,
     buildRecallContext,
     trustScore,
+    extractFacts,
+    rememberConversation,
+    reflect,
 } from './cognition/index.js';
 export type {
     EvermindCognitionOptions,
@@ -431,6 +442,10 @@ export type {
     AliasTable,
     RecalledFact,
     FactProvenance,
+    ConversationTurn,
+    ExtractFactsOptions,
+    ReflectOptions,
+    Reflection,
 } from './cognition/index.js';
 
 // ── Diagnostics (execution-output runner) ──────────────────────────────────────

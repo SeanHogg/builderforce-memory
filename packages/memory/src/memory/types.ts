@@ -3,7 +3,9 @@
  * results, write options and store options.
  */
 
-import type { FactProvenance, FactStoragePort, MemoryScope } from '../storage/types.js';
+import type { HybridRetrieveOptions } from '../retrieval/hybridTypes.js';
+import type { FactVersioning } from '../storage/factHistory.js';
+import type { FactProvenance, FactStoragePort, FactVersion, MemoryScope } from '../storage/types.js';
 
 export type FactType = 'text' | 'json' | 'number' | 'boolean';
 
@@ -41,6 +43,17 @@ export interface MemoryEntry {
     provenance?: FactProvenance;
     /** True while a sync acknowledgement for this record is outstanding. */
     pendingSync?: boolean;
+    /** When the current content became true (a refresh with the same content keeps it). */
+    validFrom? : number;
+    /** Superseded versions, oldest first. Recorded only when the store has a `historyLimit`. */
+    history?   : FactVersion[];
+}
+
+/** One version of a fact. `validTo` is absent on the current one. */
+export interface FactHistoryEntry {
+    content  : string;
+    validFrom: number;
+    validTo? : number;
 }
 
 /**
@@ -63,6 +76,14 @@ export interface RankedRecall {
     method: RecallMethod;
 }
 
+/** Options of `recallRanked` / `recallHybrid`: the ranking options plus what the store itself applies. */
+export interface RankedRecallOptions extends HybridRetrieveOptions {
+    /** Rank the facts as they were at this time (Unix ms). Also the default `now` of the ranking signals. */
+    asOf?     : number;
+    /** Return only the hits that fit in this many estimated tokens. The top hit is always returned. */
+    maxTokens?: number;
+}
+
 export interface RememberOptions {
     /** Override the store-level defaultTtlMs for this entry. */
     ttlMs?     : number;
@@ -73,6 +94,10 @@ export interface RememberOptions {
     provenance?: FactProvenance;
     /** Explicit source timestamp (import/replay). Default: now. */
     timestamp? : number;
+    /** The same fact with a new body (e.g. compaction): the old body does not enter the history. */
+    rewrite?   : boolean;
+    /** Restore a known history instead of deriving it (snapshot hydration). */
+    replay?    : FactVersioning['replay'];
 }
 
 export interface MemoryStoreOptions {
@@ -122,6 +147,11 @@ export interface MemoryStoreOptions {
      * (M06). Unset = unbounded (legacy). (EVM-7)
      */
     maxEntries?   : number;
+    /**
+     * Superseded versions kept per fact, for `recallHistory` and `asOf` recall.
+     * Default 0: an overwrite replaces the content and keeps nothing, as before.
+     */
+    historyLimit? : number;
     /**
      * Max content→embedding vectors held in the LRU recall cache. Default 2000.
      * (EVM-8 — bounded LRU instead of clear-on-overflow.)

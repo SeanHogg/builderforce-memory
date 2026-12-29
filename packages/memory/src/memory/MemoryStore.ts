@@ -19,7 +19,6 @@
  * Weight save/load is delegated to the SSMRuntime passed to saveWeights/loadWeights.
  */
 
-import type { HybridRetrieveOptions } from '../retrieval/index.js';
 import { IdbStorageAdapter } from '../storage/idbAdapter.js';
 import { ScopedFactRepository } from '../storage/ScopedFactRepository.js';
 import {
@@ -33,12 +32,15 @@ import {
     type JournalEntry,
 } from '../storage/types.js';
 import { SemanticRecall } from './SemanticRecall.js';
-import { isExpired, liveEntries, rememberInput, toEntry, toImportRecord } from './records.js';
+import { entriesAsOf, isExpired, liveEntries, rememberInput, toEntry, toImportRecord, versionsOf, type WriteDefaults } from './records.js';
+import { packToTokenBudget } from './tokenBudget.js';
 import { TtlSweeper } from './ttlSweeper.js';
 import type {
+    FactHistoryEntry,
     MemoryEntry,
     MemoryStoreOptions,
     RankedRecall,
+    RankedRecallOptions,
     RememberOptions,
     SaveLoadRuntime,
     ScoredMemory,
@@ -46,10 +48,12 @@ import type {
 } from './types.js';
 
 export type {
+    FactHistoryEntry,
     FactType,
     MemoryEntry,
     MemoryStoreOptions,
     RankedRecall,
+    RankedRecallOptions,
     RecallMethod,
     RememberOptions,
     ScoredMemory,
@@ -60,7 +64,7 @@ const EMBED_CACHE_MAX = 2000;
 
 export class MemoryStore {
     private readonly _weightsKey : string;
-    private readonly _defaultTtl : number | undefined;
+    private readonly _writeDefaults: WriteDefaults;
     private readonly _maxEntries : number | undefined;
     private readonly _scope: MemoryScope;
     /** The unit-of-work layer every durable operation flows through. */
@@ -81,7 +85,7 @@ export class MemoryStore {
 
     constructor(opts: MemoryStoreOptions = {}) {
         this._weightsKey = opts.weightsKey ?? 'ssmjs-weights';
-        this._defaultTtl = opts.defaultTtlMs;
+        this._writeDefaults = { defaultTtlMs: opts.defaultTtlMs, historyLimit: opts.historyLimit };
         this._maxEntries = opts.maxEntries;
         this._recall = new SemanticRecall({
             annThreshold : opts.annThreshold ?? 256,
@@ -149,7 +153,7 @@ export class MemoryStore {
      */
     async remember(key: string, content: string, opts?: RememberOptions): Promise<void> {
         this._ready();
-        await this.repository.remember(this._scope, key, rememberInput(content, opts, this._defaultTtl));
+        await this.repository.remember(this._scope, key, rememberInput(content, opts, this._writeDefaults));
         // EVM-7: keep the store bounded — evict lowest-value SYNCED entries past
         // the cap; unsynced knowledge is never sacrificed to a cache cap (M06).
         if (this._maxEntries != null) {
@@ -168,7 +172,7 @@ export class MemoryStore {
     async rememberCas(key: string, content: string, expectedRevision: number | null, opts?: RememberOptions): Promise<MemoryEntry> {
         this._ready();
         const { record } = await this.repository.remember(this._scope, key, {
-            ...rememberInput(content, opts, this._defaultTtl),
+            ...rememberInput(content, opts, this._writeDefaults),
             expectedRevision,
         });
         return toEntry(record);
@@ -205,6 +209,17 @@ export class MemoryStore {
         const record = await this.repository.get(this._scope, key);
         if (!record || isExpired(record)) return undefined;
         return toEntry(record);
+    }
+
+    /**
+     * Every kept version of a fact, oldest first, with the current one last (no
+     * `validTo`). Empty when the key is absent or expired. Older versions exist only
+     * when the store has a `historyLimit`.
+     */
+    async recallHistory(key: string): Promise<FactHistoryEntry[]> {
+        this._ready();
+        const record = await this.repository.get(this._scope, key);
+        return !record || isExpired(record) ? [] : versionsOf(record);
     }
 
     /** Returns all non-expired stored facts in this store's scope, newest first. */
@@ -262,7 +277,7 @@ export class MemoryStore {
         query: string,
         topK: number,
         runtime?: SSMRuntimeRef,
-        opts?: HybridRetrieveOptions,
+        opts?: RankedRecallOptions,
     ): Promise<MemoryEntry[]> {
         return (await this.recallRanked(query, topK, runtime, opts)).hits.map(h => h.entry);
     }
@@ -276,14 +291,25 @@ export class MemoryStore {
      * Each fact's importance and write time are handed to that primitive, so
      * `opts.importanceWeight` / `opts.recencyHalfLifeDays` rank by them (both
      * off by default here; the memory MCP server turns them on for recall).
+     *
+     * `opts.asOf` ranks the facts as they were at that time; `opts.maxTokens`
+     * keeps only the hits that fit a token budget.
      */
     async recallRanked(
         query: string,
         topK: number,
         runtime?: SSMRuntimeRef,
-        opts?: HybridRetrieveOptions,
+        opts: RankedRecallOptions = {},
     ): Promise<RankedRecall> {
-        return this._recall.ranked(await this.recallAll(), query, topK, runtime, opts);
+        const { asOf, maxTokens, ...ranking } = opts;
+        this._ready();
+        const records = await this.repository.getAll(this._scope);
+        const ranked = await this._recall.ranked(
+            asOf === undefined ? liveEntries(records) : entriesAsOf(records, asOf),
+            query, topK, runtime,
+            asOf === undefined ? ranking : { ...ranking, now: ranking.now ?? asOf },
+        );
+        return maxTokens === undefined ? ranked : { ...ranked, hits: packToTokenBudget(ranked.hits, maxTokens) };
     }
 
     /**
@@ -298,7 +324,8 @@ export class MemoryStore {
     }
 
     /**
-     * Deletes a single fact. No-op if key does not exist. With sync enabled the
+     * Deletes a single fact with its whole history, which is also how to remove a
+     * secret that was already overwritten. No-op if key does not exist. With sync enabled the
      * delete is a durable tombstone + journal entry committed atomically (M04).
      */
     async forget(key: string): Promise<void> {
@@ -370,7 +397,7 @@ export class MemoryStore {
      */
     async importAll(entries: MemoryEntry[], strategy: 'merge' | 'overwrite', importedFrom?: string): Promise<void> {
         this._ready();
-        const records = entries.map((e) => toImportRecord(e, this._scope));
+        const records = entries.map((e) => toImportRecord(e, this._scope, this._writeDefaults.historyLimit));
         await this.repository.importRecords(this._scope, records, strategy, importedFrom);
     }
 

@@ -18,27 +18,37 @@ import type { ItemReranker } from './rerank.js';
 import type { HybridHit, HybridRetrieveOptions, RetrievalCandidate } from './hybridTypes.js';
 
 const DAY_MS = 86_400_000;
+/** Factor for a candidate written inside the period the query asks about. */
+const TIME_WINDOW_BOOST = 1.25;
 
 export interface RankedArm {
     id: string;
     score: number;
 }
 
-/** The two rankings to fuse, each best first. */
+/** The rankings to fuse, each best first. */
 export interface HybridArms {
     dense: readonly RankedArm[];
     sparse: readonly RankedArm[];
+    /** Further rankings (e.g. the entity arm), each with its own weight. */
+    extra?: readonly { hits: readonly RankedArm[]; weight: number }[];
 }
 
 /**
- * The ranking-signal factor for one candidate: importance × recency decay.
- * Exactly 1 when neither signal is enabled, so the pipeline is unchanged.
+ * The ranking-signal factor for one candidate: importance × recency decay, or
+ * importance × time-window boost when the query asks about a period.
+ * Exactly 1 when no signal is enabled, so the pipeline is unchanged.
  */
 function signalFactor(c: RetrievalCandidate, opts: HybridRetrieveOptions, now: number): number {
     let f = 1;
     if (opts.importanceWeight) {
         const imp = Number.isFinite(c.importance) ? c.importance! : 0.5;
         f *= 0.5 + Math.max(0, Math.min(1, imp));
+    }
+    const window = opts.timeWindow;
+    if (window) {
+        const written = c.timestamp ?? NaN;
+        return written >= window.from && written < window.to ? f * TIME_WINDOW_BOOST : f;
     }
     const halfLife = opts.recencyHalfLifeDays ?? 0;
     if (halfLife > 0 && Number.isFinite(c.timestamp)) {
@@ -47,9 +57,20 @@ function signalFactor(c: RetrievalCandidate, opts: HybridRetrieveOptions, now: n
     return f;
 }
 
-function fuse(arms: { dense: readonly RankedArm[]; sparse: readonly RankedArm[] }, opts: HybridRetrieveOptions): RankedArm[] {
+/** Adds each extra arm's saturated score (`s/(1+s)`, as the sparse arm's) over the union of ids. */
+function addExtraArms(fused: RankedArm[], extra: NonNullable<HybridArms['extra']>): RankedArm[] {
+    if (extra.length === 0) return fused;
+    const total = new Map(fused.map((hit) => [hit.id, hit.score]));
+    for (const { hits, weight } of extra) {
+        for (const { id, score } of hits) total.set(id, (total.get(id) ?? 0) + weight * (score / (1 + score)));
+    }
+    return [...total].map(([id, score]) => ({ id, score }));
+}
+
+function fuse(arms: HybridArms, opts: HybridRetrieveOptions): RankedArm[] {
+    const extra = arms.extra ?? [];
     if (opts.fusion === 'weighted') {
-        return fuseHybridArms({
+        return addExtraArms(fuseHybridArms({
             vector: arms.dense,
             text: arms.sparse,
             vectorScoreOf: (hit) => Math.max(0, hit.score),
@@ -59,11 +80,12 @@ function fuse(arms: { dense: readonly RankedArm[]; sparse: readonly RankedArm[] 
                 ...(opts.denseWeight === undefined ? {} : { vectorWeight: opts.denseWeight }),
                 ...(opts.sparseWeight === undefined ? {} : { textWeight: opts.sparseWeight }),
             },
-        });
+        }), extra);
     }
     return reciprocalRankFusion([
         { ids: arms.dense.map((hit) => hit.id), weight: opts.denseWeight ?? 1 },
         { ids: arms.sparse.map((hit) => hit.id), weight: opts.sparseWeight ?? 1 },
+        ...extra.map(({ hits, weight }) => ({ ids: hits.map((hit) => hit.id), weight })),
     ], opts.rrfK ?? RRF_DEFAULT_K);
 }
 
@@ -82,12 +104,16 @@ export function rankArms(
     const fused = fuse(
         pool === undefined
             ? arms
-            : { dense: arms.dense.slice(0, pool), sparse: arms.sparse.slice(0, pool) },
+            : {
+                dense: arms.dense.slice(0, pool),
+                sparse: arms.sparse.slice(0, pool),
+                extra: arms.extra?.map(({ hits, weight }) => ({ hits: hits.slice(0, pool), weight })),
+            },
         opts,
     );
     if (fused.length === 0) return [];
 
-    // Signals (importance × recency decay over the fused scores).
+    // Signals (importance × recency decay or time window, over the fused scores).
     const now = opts.now ?? Date.now();
     const factor = new Map(fused.map((f) => [f.id, signalFactor(candidateOf(f.id), opts, now)]));
     const weighted = fused

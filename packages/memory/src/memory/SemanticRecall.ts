@@ -16,7 +16,9 @@ import { tokenize, jaccardSimilarity } from '../similarity/index.js';
 import type { RetrievalCandidate, HybridRetrieveOptions } from '../retrieval/index.js';
 import { hybridRetrieve } from '../retrieval/HybridRetriever.js';
 import { denseSearch, HnswIndex } from '../retrieval/hnsw.js';
+import { extractEntities } from '../retrieval/entityArm.js';
 import { compareScoreThenId } from '../retrieval/order.js';
+import { contentTokens } from '../retrieval/recallTerms.js';
 import type { MemoryEntry, RankedRecall, ScoredMemory, SSMRuntimeRef } from './types.js';
 
 export interface SemanticRecallOptions {
@@ -31,6 +33,20 @@ export interface SemanticRecallOptions {
 function embedderFingerprint(runtime: SSMRuntimeRef): string | undefined {
     const fingerprint: unknown = runtime?.fingerprint;
     return typeof fingerprint === 'string' ? fingerprint : undefined;
+}
+
+/** A value derived from each fact's content, computed once per content and kept for current facts only. */
+class ContentCache<T> {
+    private _values: ReadonlyMap<string, T> = new Map();
+
+    constructor(private readonly _derive: (content: string) => T) {}
+
+    /** The values for `all`: derives the new contents and forgets those no longer there. */
+    sync(all: readonly MemoryEntry[]): ReadonlyMap<string, T> {
+        const previous = this._values;
+        this._values = new Map(all.map(({ content }) => [content, previous.get(content) ?? this._derive(content)]));
+        return this._values;
+    }
 }
 
 interface DenseView {
@@ -49,6 +65,9 @@ export class SemanticRecall {
     private _denseSig = '';
     private _denseRuntime: unknown = null;
     private _denseFingerprint: string | undefined;
+    /** Filled only while the ranking option that reads them is on. */
+    private readonly _entities = new ContentCache(extractEntities);
+    private readonly _terms = new ContentCache(contentTokens);
 
     constructor(private readonly _opts: SemanticRecallOptions) {}
 
@@ -112,6 +131,8 @@ export class SemanticRecall {
         const canEmbed = runtime != null && typeof runtime.embed === 'function';
         const fingerprint = embedderFingerprint(runtime);
         const queryVec = canEmbed ? await this._embed(runtime, query, fingerprint) ?? undefined : undefined;
+        const entities = (opts?.entityWeight ?? 0) > 0 ? this._entities.sync(all) : undefined;
+        const terms = opts?.contentTerms ? this._terms.sync(all) : undefined;
         const candidates: RetrievalCandidate[] = [];
         for (const entry of all) {
             const embedded = queryVec ? await this._embed(runtime, entry.content, fingerprint) : null;
@@ -119,7 +140,10 @@ export class SemanticRecall {
             // Importance + write time ride along so the caller can turn on the
             // ranking signals (HybridRetrieveOptions.importanceWeight /
             // recencyHalfLifeDays); they are ignored when those are off.
-            candidates.push({ id: entry.key, text: entry.content, vector, importance: entry.importance, timestamp: entry.timestamp });
+            candidates.push({
+                id: entry.key, text: entry.content, vector, importance: entry.importance, timestamp: entry.timestamp,
+                entities: entities?.get(entry.content),
+            });
         }
         const dense = !!queryVec && candidates.some((c) => !!c.vector);
         const fusion = opts?.fusion ?? (opts?.rrfK === undefined ? 'weighted' : 'rrf');
@@ -128,6 +152,7 @@ export class SemanticRecall {
             annThreshold: this._opts.annThreshold,
             rerank: fusion === 'rrf',
             ...opts,
+            ...(terms && { bm25: { tokenize: (text: string) => terms.get(text) ?? contentTokens(text), ...opts?.bm25 } }),
             fusion,
         });
         const byKey = new Map(all.map((e) => [e.key, e]));

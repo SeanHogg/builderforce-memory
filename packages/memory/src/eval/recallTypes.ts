@@ -29,6 +29,8 @@ export interface RecallBenchmarkCase {
     relevant: Record<string, number>;
     noAnswer?: boolean;
     tags?: string[];
+    /** When the question is asked (Unix ms), for systems that rank by time. */
+    askedAt?: number;
 }
 
 export interface RecallBenchmarkFixture {
@@ -44,6 +46,8 @@ export interface RecallSystemSpec {
     name: string;
     /** e.g. { ranker: 'rankMemoryArms@v3', embedder: 'fixture-bow-v1', index: 'n/a' } — makes results attributable */
     versions: Record<string, string>;
+    /** Readies the system for the case (e.g. loads its corpus). Not counted in the latency. */
+    prepare?: (c: RecallBenchmarkCase) => Promise<void> | void;
     run: (c: RecallBenchmarkCase) => Promise<readonly RecallHit[]> | readonly RecallHit[];
 }
 

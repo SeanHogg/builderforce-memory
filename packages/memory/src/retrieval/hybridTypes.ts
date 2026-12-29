@@ -4,6 +4,7 @@
  */
 
 import type { Bm25Options } from './bm25.js';
+import type { TimeWindow } from './timeWindow.js';
 
 export interface RetrievalCandidate {
     id: string;
@@ -14,6 +15,8 @@ export interface RetrievalCandidate {
     importance?: number;
     /** Unix-ms write time, read only when {@link HybridRetrieveOptions.recencyHalfLifeDays} is set. */
     timestamp?: number;
+    /** Precomputed `extractEntities(text)`, read only when {@link HybridRetrieveOptions.entityWeight} is on. */
+    entities?: readonly string[];
 }
 
 export interface HybridQuery {
@@ -40,6 +43,11 @@ export interface HybridRetrieveOptions {
     /** BM25 tuning. */
     bm25?: Bm25Options;
     /**
+     * Score BM25 over content terms (`contentTokens`): function words dropped, plurals
+     * folded. `bm25.tokenize` wins when both are set. Default false: every word counts.
+     */
+    contentTerms?: boolean;
+    /**
      * Candidate count at/above which the dense pass uses an HNSW ANN index
      * instead of an exact cosine scan (O(log N) vs O(N)). Default 256.
      */
@@ -55,8 +63,21 @@ export interface HybridRetrieveOptions {
      * candidate with no timestamp is not decayed.
      */
     recencyHalfLifeDays?: number;
-    /** Clock for the recency decay (Unix ms). Default `Date.now()`. */
+    /** Clock for the recency decay and for relative times in the query (Unix ms). Default `Date.now()`. */
     now?: number;
+    /**
+     * Weight of the entity arm (see `entityArm.ts`): facts sharing a name with the query,
+     * and facts one shared name away from those. Default 0 (off).
+     */
+    entityWeight?: number;
+    /** Read the period the query asks about ("last week", "in March 2024") into `timeWindow`. English only. Default false. */
+    timeAware?: boolean;
+    /**
+     * Favour candidates whose `timestamp` falls in this period, and skip the recency decay,
+     * which would otherwise punish the older facts asked for. A boost, not a filter: a write
+     * time is not always the event time. Set it directly, or let `timeAware` resolve it.
+     */
+    timeWindow?: TimeWindow;
     /**
      * Candidate predicate applied in BOTH arms (a metadata / chunk filter): a candidate that
      * fails it is never ranked by the dense or the sparse pass. Default: every candidate passes.

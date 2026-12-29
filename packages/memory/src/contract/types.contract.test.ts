@@ -665,7 +665,8 @@ export type PromotionInput_facts_shape = Expect<Equal<
 >>;
 
 // The recall benchmark (MEM-01): the Builderforce API runs its production recall through these shapes.
-export type RecallSystemSpec_keys = Expect<Equal<keyof RecallSystemSpec, 'name' | 'versions' | 'run'>>;
+export type RecallSystemSpec_keys = Expect<Equal<keyof RecallSystemSpec, 'name' | 'versions' | 'prepare' | 'run'>>;
+export type RecallSystemSpec_prepare_is_optional = Expect<Equal<IsOptional<RecallSystemSpec, 'prepare'>, true>>;
 export type RecallSystemSpec_run_signature = Expect<Equal<
     RecallSystemSpec['run'], (c: RecallBenchmarkCase) => Promise<readonly RecallHit[]> | readonly RecallHit[]
 >>;

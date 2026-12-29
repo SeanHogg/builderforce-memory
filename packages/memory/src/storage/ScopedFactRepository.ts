@@ -36,6 +36,7 @@ import {
     writeCounters,
     type MutationContext,
 } from './factMutations.js';
+import { nextVersions, type FactVersioning } from './factHistory.js';
 import { importInto, type ImportResult } from './factImport.js';
 import * as retention from './factRetention.js';
 import * as syncJournal from './syncJournal.js';
@@ -86,6 +87,8 @@ export interface RememberRecordInput {
     expectedRevision?: number | null;
     /** Explicit op identity (import/replay). Default: generated from the durable op counter. */
     opId?: string;
+    /** How the write treats the fact's history. Default: record none, keep what is there. */
+    versioning?: FactVersioning;
 }
 
 export interface WriteOutcome {
@@ -205,12 +208,13 @@ export class ScopedFactRepository {
             const bumped = bumpOp(counters, this._ctx);
             const opId = input.opId ?? bumped.opId;
             const next = { ...bumped.counters, seq: Math.max(counters.seq + 1, input.seq ?? 0) };
+            const timestamp = input.timestamp ?? this._ctx.now();
             const record: StoredFactRecord = {
                 id,
                 key,
                 scope      : { ...(scope ?? {}) },
                 content    : input.content,
-                timestamp  : input.timestamp ?? this._ctx.now(),
+                timestamp,
                 seq        : next.seq,
                 revision   : next.revision,
                 opId,
@@ -220,6 +224,7 @@ export class ScopedFactRepository {
                 importance : input.importance,
                 provenance : input.provenance,
                 pendingSync: this._ctx.syncEnabled,
+                ...nextVersions(existing, input.content, timestamp, input.versioning),
             };
             await tx.put('facts', record);
             const resurrected = await clearTombstone(tx, id);

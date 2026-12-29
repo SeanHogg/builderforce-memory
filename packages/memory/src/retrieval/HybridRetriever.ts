@@ -6,9 +6,10 @@
  *
  *   1. Dense:  cosine over embeddings (SSM hidden-state vectors, or any embedder).
  *   2. Sparse: BM25 lexical scoring (catches exact tokens dense search misses).
- *   3. Fuse:   Reciprocal Rank Fusion combines the two rankings.
- *   4. Signals: optional importance weighting and half-life recency decay over
- *      the fused scores (off by default; memory recall turns both on).
+ *      Entities: an optional third arm links facts by shared names (off by default).
+ *   3. Fuse:   Reciprocal Rank Fusion (or score fusion) combines the rankings.
+ *   4. Signals: optional importance weighting, half-life recency decay and a boost for
+ *      the period the query asks about, over the fused scores (off by default).
  *   5. Rerank: optional MMR pass for relevance/novelty trade-off (diversity), and
  *      an optional rerank hook ({@link hybridRetrieveAsync}).
  *
@@ -20,13 +21,23 @@
  */
 
 import { bm25Search } from './bm25.js';
+import { entityArm } from './entityArm.js';
 import { denseSearch, type SearchHit } from './hnsw.js';
 import { rankArms, rankArmsReranked, type HybridArms, type HybridRerankOptions } from './hybridRank.js';
 import type { HybridHit, HybridQuery, HybridRetrieveOptions, RetrievalCandidate } from './hybridTypes.js';
+import { contentTokens } from './recallTerms.js';
+import { parseTimeWindow } from './timeWindow.js';
 
 export type { HybridHit, HybridQuery, HybridRetrieveOptions, RetrievalCandidate } from './hybridTypes.js';
 
-/** The dense and sparse rankings of `candidates` (after `opts.filter`), best first, capped at `opts.candidatePool`. */
+/** `opts` with the period the query asks about resolved, when `timeAware` asks for it. */
+function withTimeWindow<T extends HybridRetrieveOptions>(query: HybridQuery, opts: T): T {
+    if (!opts.timeAware || opts.timeWindow) return opts;
+    const timeWindow = parseTimeWindow(query.text, opts.now ?? Date.now());
+    return timeWindow ? { ...opts, timeWindow } : opts;
+}
+
+/** The rankings of `candidates` (after `opts.filter`), best first, capped at `opts.candidatePool`. */
 function rankedArms(
     query: HybridQuery,
     candidates: RetrievalCandidate[],
@@ -48,8 +59,10 @@ function rankedArms(
     }
 
     // Sparse ranking (BM25).
-    const sparse = bm25Search(query.text, eligible, opts.bm25);
-    return { arms: { dense, sparse }, byId };
+    const sparse = bm25Search(query.text, eligible, opts.contentTerms ? { tokenize: contentTokens, ...opts.bm25 } : opts.bm25);
+    const entityWeight = opts.entityWeight ?? 0;
+    const extra = entityWeight > 0 ? [{ hits: entityArm(query.text, eligible), weight: entityWeight }] : [];
+    return { arms: { dense, sparse, extra }, byId };
 }
 
 /**
@@ -64,7 +77,7 @@ export function hybridRetrieve(
 ): HybridHit[] {
     if (candidates.length === 0) return [];
     const { arms, byId } = rankedArms(query, candidates, opts);
-    return rankArms(arms, (id) => byId.get(id)!, query.vector, opts);
+    return rankArms(arms, (id) => byId.get(id)!, query.vector, withTimeWindow(query, opts));
 }
 
 /**
@@ -78,5 +91,5 @@ export async function hybridRetrieveAsync<T = HybridHit>(
 ): Promise<T[]> {
     if (candidates.length === 0) return [];
     const { arms, byId } = rankedArms(query, candidates, opts);
-    return rankArmsReranked(arms, (id) => byId.get(id)!, query, opts);
+    return rankArmsReranked(arms, (id) => byId.get(id)!, query, withTimeWindow(query, opts));
 }

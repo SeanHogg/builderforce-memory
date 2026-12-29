@@ -8,7 +8,7 @@
  */
 
 // ── Seam ────────────────────────────────────────────────────────────────────
-export type { MemoryBackend, RankedRecall, RecallHit, RecallMethod, RememberInput } from "./backend.js";
+export type { MemoryBackend, MemoryVersion, RankedRecall, RecallHit, RecallMethod, RememberInput } from "./backend.js";
 
 // -- CPU SSM-embedding recall (no GPU) --------------------------------------
 // The headless servers rank recall by EvermindLM embedding cosine fused with the
@@ -18,7 +18,7 @@ export { createRecallEmbedder, createEvermindEmbedder, CachedTextEmbedder, defau
 export type { EvermindEmbedderOptions, PersistentTextEmbedder, TextEmbedderLike, RecallEmbedderEnv } from "./embedding/index.js";
 
 // ── Local backend (IndexedDB via @seanhogg/builderforce-memory) ────────────────────────
-export { MemoryStoreBackend, createLocalMemoryStoreBackend, DEFAULT_RECALL_RANKING } from "./backends/memory-store.js";
+export { MemoryStoreBackend, createLocalMemoryStoreBackend, DEFAULT_HISTORY_LIMIT, DEFAULT_RECALL_RANKING } from "./backends/memory-store.js";
 export type { LocalBackendOptions, MemoryStoreBackendOptions, RecallRanking } from "./backends/memory-store.js";
 export { FileFactArchive, MemoryFactArchive } from "./persistence/fact-archive.js";
 export type { FactArchive } from "./persistence/fact-archive.js";

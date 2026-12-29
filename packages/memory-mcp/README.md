@@ -55,9 +55,14 @@ your whole memory file into every prompt. That only pays off if recall is
   must pass first, and the original is archived (recall still returns it) — see below.
   It writes **through the live store**, which keeps memory and the on-disk snapshot in
   agreement.
-- Recall ranks by hybrid fusion (BM25 ⊕ optional CPU SSM embedding, RRF, MMR) and then
-  weights by importance (×(0.5+importance)) and a 90-day half-life recency decay —
-  `createLocalMemoryStoreBackend({ ranking: false })` turns the signals off.
+- Recall ranks by hybrid fusion (BM25 ⊕ optional CPU SSM embedding) and then
+  weights by importance (×(0.5+importance)) and a 90-day half-life recency decay.
+  Keyword matching ignores function words, and a period in the query ("last week",
+  "in March 2024", English only) favours facts written in it.
+  `createLocalMemoryStoreBackend({ ranking: false })` turns all of these off, and
+  `ranking: { contentTerms: false, timeAware: false }` restores the earlier ranking.
+  In long histories the decay hides old facts: see the
+  [measured results](../../docs/memory-comparison.md#measured-results).
 
 Tool descriptions are prescriptive ("call this *before* answering when…") because
 recent Claude models reach for tools more conservatively; the trigger condition in
@@ -100,10 +105,16 @@ The server also registers these memory tools (not part of the shared contract):
 | --- | --- | --- |
 | `memory_get` | `key` (required) | Fetch one memory by its exact key. |
 | `memory_recall_by_tag` | `tag` (required), `limit` | List memories carrying a tag. |
+| `memory_history` | `key` (required), `at` | Past versions of a memory, newest first, or only what it said at the ISO time `at`. |
 | `memory_compact` | `keys` (required), `stub`, `version`, `maxChars` | Write tool. Losslessly stub memories the local Evermind already answers; see "Compaction rules" below. |
 | `memory_restore` | `json`, `file` (stdio bin only) | Write tool. Restore the text of `(content lost)` stubs from an export. |
 
-`memory_compact` and `memory_restore` are only registered on a writable backend.
+`memory_compact` and `memory_restore` are only registered on a writable backend, and `memory_history` only on a backend that has `history`.
+
+The local backend keeps the last five versions of each memory, in the snapshot file too
+(`createLocalMemoryStoreBackend({ historyLimit })`; 0 keeps none). Overwriting a memory therefore
+does not erase what it said. To remove a secret, call `memory_forget`, which deletes the versions
+as well; the `.bak` files and the compaction archive are separate and may still hold it.
 
 **Gateway tools (only when `BUILDERFORCE_API_KEY` is set):** `token_usage` (today's token spend and budget for the workspace) and `model_efficiency` (which models performed best/cheapest for the workspace's recent work). Both take no parameters and read from `BUILDERFORCE_GATEWAY_URL`.
 
@@ -120,6 +131,7 @@ interface MemoryBackend {
   recall(query: string, topK: number): Promise<RecallHit[]>;  // semantic
   get(key: string): Promise<RecallHit | undefined>;           // exact
   recallByTag(tag: string, limit: number): Promise<RecallHit[]>;
+  history?(key: string): Promise<MemoryVersion[]>;            // optional → enables memory_history
   remember?(input: RememberInput): Promise<void>;             // optional → read-only backends omit
   forget?(key: string): Promise<void>;
 }

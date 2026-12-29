@@ -14,15 +14,16 @@
  * rank recall semantically (see ./evermind-embedder.ts).
  *
  * Ranking signals: recall also weights each fused score by the fact's importance
- * (x(0.5+importance), the cloud recall's factor) and a half-life recency decay —
- * both ON by default here ({@link DEFAULT_RECALL_RANKING}).
+ * (x(0.5+importance), the cloud recall's factor) and a half-life recency decay, matches
+ * keywords on content terms, and favours the period the query names. All ON by default
+ * here ({@link DEFAULT_RECALL_RANKING}).
  *
  * Compaction stubs: a stored body that is an `[absorbed→Evermind …]` stub is
  * resolved to its ARCHIVED original (../persistence/fact-archive.ts) on every read,
  * so recall returns the full text; a stub with no archive is flagged `contentLost`.
  */
 
-import type { MemoryBackend, RankedRecall, RecallHit, RememberInput } from "../backend.js";
+import type { MemoryBackend, MemoryVersion, RankedRecall, RecallHit, RememberInput } from "../backend.js";
 import { defaultArchiveFile, isContentLost, isStub, type ArchivedFact } from "../compaction.js";
 import { dynamicImport } from "../dynamic-import.js";
 import { FileFactArchive, MemoryFactArchive, type FactArchive } from "../persistence/fact-archive.js";
@@ -36,7 +37,12 @@ interface MemoryEntryLike {
     timestamp?: number;
     tags?: string[];
     importance?: number;
+    validFrom?: number;
+    history?: FactVersion[];
 }
+
+/** A superseded version, as the store and the snapshot keep it. */
+type FactVersion = Required<MemoryVersion>;
 
 /**
  * Recall ranking signals — the subset of the store's `HybridRetrieveOptions` this
@@ -47,12 +53,24 @@ export interface RecallRanking {
     importanceWeight?: boolean;
     /** Half-life (days) of the recency decay over each fact's write time; 0 = off. */
     recencyHalfLifeDays?: number;
+    /** Match keywords on content terms: function words ignored, plurals folded. */
+    contentTerms?: boolean;
+    /** Weight of the entity arm, which links facts by the names they share; 0 = off. */
+    entityWeight?: number;
+    /** Favour facts written in the period the query asks about ("last week"). English only. */
+    timeAware?: boolean;
 }
 
-/** Recall ranking defaults: importance ON, 90-day half-life recency decay ON. */
+/**
+ * Recall ranking defaults. The content terms and the time window are on, and the entity
+ * arm is off, because of what they did on LongMemEval and LoCoMo: docs/memory-comparison.md.
+ */
 export const DEFAULT_RECALL_RANKING: Readonly<Required<RecallRanking>> = Object.freeze({
     importanceWeight: true,
     recencyHalfLifeDays: 90,
+    contentTerms: true,
+    timeAware: true,
+    entityWeight: 0,
 });
 
 interface MemoryStoreLike {
@@ -60,8 +78,16 @@ interface MemoryStoreLike {
     remember(
         key: string,
         content: string,
-        opts?: { ttlMs?: number; tags?: string[]; importance?: number; timestamp?: number },
+        opts?: {
+            ttlMs?: number;
+            tags?: string[];
+            importance?: number;
+            timestamp?: number;
+            rewrite?: boolean;
+            replay?: { validFrom?: number; history?: FactVersion[] };
+        },
     ): Promise<void>;
+    recallHistory(key: string): Promise<MemoryVersion[]>;
     recall(key: string): Promise<MemoryEntryLike | undefined>;
     recallAll(): Promise<MemoryEntryLike[]>;
     recallByTag(tag: string): Promise<MemoryEntryLike[]>;
@@ -157,7 +183,17 @@ export class MemoryStoreBackend implements MemoryBackend {
             ttlMs: input.ttlMs,
             tags: input.tags,
             importance: input.importance,
+            rewrite: input.rewrite,
         });
+    }
+
+    /** Past versions as stored; a compacted current one is resolved to its archived original, as in {@link get}. */
+    async history(key: string): Promise<MemoryVersion[]> {
+        const versions = await this.store.recallHistory(key);
+        const archived = this.facts.get(key);
+        return versions.map((v) =>
+            v.validTo === undefined && archived && isStub(v.content) ? { ...v, content: archived.content } : v,
+        );
     }
 
     /** The store has no batch write; sequencing here keeps ONE definition of a write. */
@@ -221,14 +257,19 @@ export interface LocalBackendOptions {
      */
     maxEntries?: number;
     /**
+     * Superseded versions kept per fact, in the store and the snapshot, for
+     * `memory_history`. 0 keeps none. Defaults to {@link DEFAULT_HISTORY_LIMIT}.
+     */
+    historyLimit?: number;
+    /**
      * Set false to keep recall lexical even when a model is configured. The local
      * store otherwise wires in {@link createRecallEmbedder}, which only resolves
      * when `BUILDERFORCE_MEMORY_MODEL` is set, so this is mostly for tests.
      */
     semanticRecall?: false;
     /**
-     * Recall ranking signals (importance weighting, half-life recency decay).
-     * Default {@link DEFAULT_RECALL_RANKING} — both on; `false` ranks by fusion alone.
+     * Recall ranking signals (importance, recency decay, content terms, time window,
+     * entity links). Default {@link DEFAULT_RECALL_RANKING}; `false` ranks by fusion alone.
      */
     ranking?: RecallRanking | false;
     /**
@@ -247,6 +288,9 @@ export interface LocalBackendOptions {
  */
 export const DEFAULT_MAX_ENTRIES = 10_000;
 
+/** Default number of superseded versions kept per fact. */
+export const DEFAULT_HISTORY_LIMIT = 5;
+
 /** The on-disk snapshot shape — a flat array of durable entries. */
 interface SnapshotEntry {
     key: string;
@@ -261,9 +305,31 @@ interface SnapshotEntry {
      * Derived on every write — never read back as truth; the archive decides.
      */
     contentLost?: true;
+    /** When the content became true, written only when it differs from `timestamp`. */
+    validFrom?: number;
+    /** Superseded versions, oldest first. */
+    history?: FactVersion[];
 }
 
 type PathLike = { dirname(p: string): string };
+
+/** The well-formed rows of a snapshot's history: the file is shared, so its shape is not trusted. */
+function parseHistory(raw: unknown): FactVersion[] | undefined {
+    if (!Array.isArray(raw)) return undefined;
+    const rows = (raw as Array<Partial<FactVersion> | null>).filter(
+        (v): v is FactVersion =>
+            typeof v?.content === "string" && Number.isFinite(v.validFrom) && Number.isFinite(v.validTo),
+    );
+    return rows.length > 0 ? rows.map(({ content, validFrom, validTo }) => ({ content, validFrom, validTo })) : undefined;
+}
+
+/** The version fields to restore from a snapshot entry. */
+function versionsIn(entry: SnapshotEntry): Pick<SnapshotEntry, "validFrom" | "history"> {
+    return {
+        validFrom: Number.isFinite(entry.validFrom) ? entry.validFrom : undefined,
+        history: parseHistory(entry.history),
+    };
+}
 
 /** Parse a snapshot's text into its durable entries, or null when unusable. */
 function parseSnapshot(text: string): SnapshotEntry[] | null {
@@ -331,6 +397,9 @@ class DiskPersistedBackend implements MemoryBackend {
     async recallByTag(tag: string, limit: number): Promise<RecallHit[]> {
         return this.ordered(() => this.inner.recallByTag(tag, limit));
     }
+    async history(key: string): Promise<MemoryVersion[]> {
+        return this.ordered(() => this.inner.history(key));
+    }
 
     async remember(input: RememberInput): Promise<void> {
         return this.ordered(async () => {
@@ -384,9 +453,10 @@ class DiskPersistedBackend implements MemoryBackend {
         // go through remember so that per-write eviction semantics are preserved.
         if (!current.length && entries.length <= this.maxEntries && this.store.importAll) {
             const now = Date.now();
-            await this.store.importAll(entries.map(({ key, content, tags, importance, timestamp }, i) => ({
-                key, content, tags, importance, seq: i + 1,
-                timestamp: typeof timestamp === "number" && Number.isFinite(timestamp) ? timestamp : now,
+            await this.store.importAll(entries.map((entry, i) => ({
+                key: entry.key, content: entry.content, tags: entry.tags, importance: entry.importance, seq: i + 1,
+                timestamp: typeof entry.timestamp === "number" && Number.isFinite(entry.timestamp) ? entry.timestamp : now,
+                ...versionsIn(entry),
             })), "overwrite");
             return;
         }
@@ -399,6 +469,8 @@ class DiskPersistedBackend implements MemoryBackend {
                 tags: raw.tags,
                 importance: raw.importance,
                 ...(typeof raw.timestamp === "number" && Number.isFinite(raw.timestamp) ? { timestamp: raw.timestamp } : {}),
+                // Replayed, not derived: another process's edit of the file is not a new version.
+                replay: versionsIn(raw),
             });
         }
     }
@@ -430,6 +502,8 @@ class DiskPersistedBackend implements MemoryBackend {
             importance: e.importance,
             timestamp: e.timestamp,
             ...(isContentLost(e.content, rows[e.key]) ? { contentLost: true as const } : {}),
+            ...(e.validFrom === e.timestamp ? {} : { validFrom: e.validFrom }),
+            history: e.history,
         }));
         await this.file.writeAsync(this.disk, JSON.stringify(out, null, 2));
     }
@@ -475,7 +549,7 @@ export async function createLocalMemoryStoreBackend(opts: LocalBackendOptions = 
             })) ?? undefined;
     }
 
-    const store = new MemoryStore({ idbFactory, dbName: opts.dbName, maxEntries });
+    const store = new MemoryStore({ idbFactory, dbName: opts.dbName, maxEntries, historyLimit: opts.historyLimit ?? DEFAULT_HISTORY_LIMIT });
     const log = opts.log ?? ((line: string) => void globalThis.process?.stderr?.write(`${line}\n`));
 
     if (!opts.persistFile) return new MemoryStoreBackend(store, runtime, { ranking: opts.ranking });

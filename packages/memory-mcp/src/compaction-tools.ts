@@ -128,7 +128,8 @@ export function appendCompactionTools(
                         backend,
                         plan.writes.map((w) => {
                             const prev = hits.get(w.key);
-                            return { key: w.key, content: w.content, tags: prev?.tags, importance: prev?.importance };
+                            // `rewrite`: a kept copy of the full body would undo the saving.
+                            return { key: w.key, content: w.content, tags: prev?.tags, importance: prev?.importance, rewrite: true };
                         }),
                     );
                 }
@@ -186,7 +187,7 @@ export function appendCompactionTools(
                             backend,
                             plan.matches.map((m) => {
                                 const prev = hits.get(m.key);
-                                return { key: m.key, content: m.content, tags: prev?.tags, importance: prev?.importance };
+                                return { key: m.key, content: m.content, tags: prev?.tags, importance: prev?.importance, rewrite: true };
                             }),
                         );
                     }

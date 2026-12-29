@@ -21,6 +21,7 @@ import { appendCompactionTools } from "./compaction-tools.js";
 import { buildExperienceTools } from "./experience/tools.js";
 import type { ExperienceHost } from "./experience/host.js";
 import { appendGatewayCostTools } from "./gateway-tools.js";
+import { appendHistoryTool } from "./history-tools.js";
 import { failTool, ok, type MemoryTool, type ToolResult } from "./tool-core.js";
 import {
     formatMemoryHit,
@@ -200,6 +201,9 @@ export function buildMemoryTools(backend: MemoryBackend, opts: MemoryToolsOption
             },
         },
     ];
+
+    // memory_history — only where the backend keeps past versions (history-tools.ts).
+    appendHistoryTool(tools, backend, { maxResults, maxContent });
 
     if (writable && backend.remember) {
         tools.push({

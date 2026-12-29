@@ -5,4 +5,5 @@ dist/
 .DS_Store
 *.tgz
 coverage/
+.bench-data/
 .universalcode/

@@ -34,5 +34,6 @@ export * from './baseline.js';
 export * from './recallTypes.js';
 export * from './recallMetrics.js';
 export * from './recallFixture.js';
+export * from './conversationFixtures.js';
 export * from './RecallBenchmark.js';
 export * from './recallBaseline.js';

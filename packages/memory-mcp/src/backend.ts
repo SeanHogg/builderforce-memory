@@ -66,6 +66,15 @@ export interface RememberInput {
     importance?: number;
     /** Time-to-live in milliseconds. */
     ttlMs?: number;
+    /** The same fact with a new body (compaction, restore): the old body is not kept as a past version. */
+    rewrite?: boolean;
+}
+
+/** One version of a memory. `validTo` is absent on the current one. Times are Unix ms. */
+export interface MemoryVersion {
+    content: string;
+    validFrom: number;
+    validTo?: number;
 }
 
 /**
@@ -97,6 +106,12 @@ export interface MemoryBackend {
 
     /** All non-expired entries carrying `tag`, capped to `limit`. */
     recallByTag(tag: string, limit: number): Promise<RecallHit[]>;
+
+    /**
+     * Every kept version of a memory, oldest first, the current one last. Empty when
+     * the key is absent. Optional; `memory_history` is offered only where it exists.
+     */
+    history?(key: string): Promise<MemoryVersion[]>;
 
     /** Store or overwrite a memory. Optional — read-only backends omit it. */
     remember?(input: RememberInput): Promise<void>;

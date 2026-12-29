@@ -26,6 +26,7 @@
     "build:mcp": "pnpm --filter @seanhogg/builderforce-memory-mcp build",
     "test": "pnpm -r test",
     "bench:startup": "node scripts/bench-startup.mjs",
+    "bench:recall": "node scripts/bench-recall.mjs",
     "performance:check": "node scripts/performance-findings.mjs --runtime-only",
     "lint": "pnpm -r lint",
     "clean": "pnpm -r exec rimraf dist",

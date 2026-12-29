@@ -28,10 +28,14 @@ if (mode === '--sample') {
 } else {
     const dir = mkdtempSync(join(tmpdir(), 'bf-startup-'));
     try {
-        for (const facts of [0, 500, 1000]) {
+        // The last run adds a full history to every fact: the largest snapshot the default limit allows.
+        for (const [facts, versions] of [[0, 0], [500, 0], [1000, 0], [1000, 5]]) {
             const path = join(dir, 'memory.json');
             writeFileSync(path, JSON.stringify(Array.from({ length: facts }, (_, i) => ({
                 key: 'fact-' + i, content: 'Synthetic fact ' + i, timestamp: 1700000000000 + i, tags: ['sample'],
+                ...(versions && { history: Array.from({ length: versions }, (_, v) => ({
+                    content: 'Synthetic fact ' + i + ' version ' + v, validFrom: 1600000000000 + v, validTo: 1600000000001 + v,
+                })) }),
             }))));
             const samples = Array.from({ length: 5 }, () => {
                 const result = spawnSync(process.execPath, ['--expose-gc', fileURLToPath(import.meta.url),
@@ -40,7 +44,7 @@ if (mode === '--sample') {
                 return JSON.parse(result.stdout);
             });
             const median = key => samples.map(s => s[key]).sort((a, b) => a - b)[2];
-            console.log({ facts, ...Object.fromEntries(Object.keys(samples[0]).map(k => [k, +median(k).toFixed(2)])) });
+            console.log({ facts, versions, ...Object.fromEntries(Object.keys(samples[0]).map(k => [k, +median(k).toFixed(2)])) });
         }
     } finally {
         rmSync(dir, { recursive: true, force: true });

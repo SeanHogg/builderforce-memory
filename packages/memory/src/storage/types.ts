@@ -86,6 +86,13 @@ export const FACT_KEY_INDEX = 'byKey';
  */
 export const FACT_TAG_INDEX = 'byTag';
 
+/** A superseded version of a fact, true over `[validFrom, validTo)` (Unix ms). */
+export interface FactVersion {
+    content: string;
+    validFrom: number;
+    validTo: number;
+}
+
 /**
  * The durable fact record. Extends the legacy MemoryEntry shape with identity,
  * revision and sync state. `pendingSync` is only ever true when the owning
@@ -113,6 +120,10 @@ export interface StoredFactRecord {
     tags?: string[];
     importance?: number;
     provenance?: FactProvenance;
+    /** When the current content became true. Absent on records written before versioning: use `timestamp`. */
+    validFrom?: number;
+    /** Superseded versions, oldest first. */
+    history?: FactVersion[];
     /** True until a sync acknowledgement clears it; such facts are NEVER evicted by caps. */
     pendingSync: boolean;
 }

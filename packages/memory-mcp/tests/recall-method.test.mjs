@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildMemoryTools, CachedTextEmbedder, createEvermindEmbedder, createLocalMemoryStoreBackend } from "../dist/index.js";
+import { buildMemoryTools, CachedTextEmbedder, createEvermindEmbedder, createLocalMemoryStoreBackend, DEFAULT_RECALL_RANKING } from "../dist/index.js";
 import { EvermindLM, EvermindModelPackage, EvermindTextEmbedder, BPETokenizer } from "@seanhogg/builderforce-memory-engine";
 
 const CORPUS = "agents recall facts before they act. the memory layer stores facts as embeddings.";
@@ -327,4 +327,15 @@ test("the embedded tokenizer wins over a WRONG sibling file", async () => {
   const want = await reference.embed(CORPUS);
   for (let i = 0; i < want.length; i++) assert.ok(Math.abs(got[i] - want[i]) < 1e-6, `dim ${i}`);
   embedder.flush();
+});
+
+test("local recall ignores function words and favours the period the query names", async () => {
+  assert.deepEqual(
+    { ...DEFAULT_RECALL_RANKING },
+    { importanceWeight: true, recencyHalfLifeDays: 90, contentTerms: true, timeAware: true, entityWeight: 0 },
+  );
+  const backend = await createLocalMemoryStoreBackend({ dbName: "ranking-defaults", semanticRecall: false });
+  await backend.remember({ key: "noise", content: "what is the plan for the day" });
+  await backend.remember({ key: "trip-new", content: "team trip" });
+  assert.deepEqual((await backend.recall("what is the team trip", 5)).map((h) => h.key), ["trip-new"]);
 });

@@ -21,6 +21,10 @@ export {
     trustScore,
 } from './sanitize.js';
 export type { RecalledFact, FactProvenance } from './sanitize.js';
+export { extractFacts, rememberConversation } from './extractFacts.js';
+export type { ConversationTurn, ExtractFactsOptions } from './extractFacts.js';
+export { reflect } from './reflect.js';
+export type { ReflectOptions, Reflection } from './reflect.js';
 export type {
     Claim,
     CognitionFactStore,

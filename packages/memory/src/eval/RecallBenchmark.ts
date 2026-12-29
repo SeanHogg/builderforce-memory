@@ -44,8 +44,12 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
 async function runCase(system: RecallSystemSpec, c: RecallBenchmarkCase, ctx: RunContext): Promise<RecallCaseResult> {
     let returned: RecallHit[] = [];
     let error: string | undefined;
-    const started = ctx.clock();
+    let started = ctx.clock();
     try {
+        if (system.prepare) {
+            await system.prepare(c);
+            started = ctx.clock();
+        }
         const raw = await system.run(c);
         returned = (raw ?? []).map((h) => ({ id: h.id, score: h.score }));
     } catch (e) {

@@ -58,6 +58,9 @@ export type {
 } from './HybridRetriever.js';
 export { rankArms, rankArmsReranked } from './hybridRank.js';
 export type { HybridArms, RankedArm, HybridRerankOptions } from './hybridRank.js';
+export { entityArm, extractEntities } from './entityArm.js';
+export { monthIndex, parseTimeWindow } from './timeWindow.js';
+export type { TimeWindow } from './timeWindow.js';
 export type { ItemReranker } from './rerank.js';
 export type { TextEmbedder } from './embedder.js';
 

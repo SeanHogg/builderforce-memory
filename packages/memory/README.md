@@ -497,6 +497,60 @@ await memoryB.importAll(exported, 'merge');
 // 'overwrite' — writes all entries unconditionally
 ```
 
+### Fact history and point-in-time recall
+
+An overwrite replaces a fact. Set `historyLimit` to keep what it replaced:
+
+```ts
+const memory = new MemoryStore({ dbName: 'my-app', historyLimit: 5 });
+await memory.remember('user.city', 'Lives in Paris');
+await memory.remember('user.city', 'Lives in Rome');
+
+await memory.recallHistory('user.city');
+// [{ content: 'Lives in Paris', validFrom, validTo }, { content: 'Lives in Rome', validFrom }]
+
+// Rank the facts as they were on 1 March
+await memory.recallRanked('where does the user live', 5, undefined, { asOf: Date.UTC(2026, 2, 1) });
+```
+
+The default is 0, which keeps nothing. Writing the same content again is not a new version.
+`forget(key)` deletes the fact with its whole history, so it is also how to remove a secret
+that was already overwritten.
+
+### Ranking options
+
+`recallRanked` and `recallHybrid` take these beside the fusion options. All are off by default.
+
+| Option | Effect |
+|---|---|
+| `importanceWeight`, `recencyHalfLifeDays` | Weight by importance, and decay older facts |
+| `contentTerms` | Keyword matching ignores function words ("what", "the") and folds plurals |
+| `timeAware` | Reads a period in the query ("last week", "in March 2024", "since 2023") and favours facts written in it, without decay. English only. A boost, not a filter |
+| `entityWeight` | Links facts by the names they share, one hop from the query. It lowered recall on LongMemEval, so measure it on your data |
+| `asOf` | Ranks the facts as they were at a time |
+| `maxTokens` | Keeps the hits that fit a token budget. The top hit is always returned |
+
+Measured effects are in the [memory comparison](../../docs/memory-comparison.md#measured-results).
+
+### Facts from a conversation, and answers from memory
+
+Both take any [LLM bridge](#entry-points), and send it your data, so choose the provider accordingly.
+
+```ts
+import { EvermindCognition, MemoryStore, rememberConversation, reflect } from '@seanhogg/builderforce-memory';
+
+const cognition = new EvermindCognition({ store: new MemoryStore({ historyLimit: 5 }) });
+
+// One model call. Each fact is committed, so a changed fact supersedes the old one.
+await rememberConversation(turns, { cognition, bridge });
+
+const { answer, facts } = await reflect('Where does the user live?', { cognition, bridge });
+```
+
+`extractFacts` returns the facts without storing them. A reply that is not a JSON array throws,
+so a broken extraction never looks like "nothing to remember". The prompt tells the model to skip
+credentials; that is an instruction, not a filter. With no facts stored, `reflect` makes no model call.
+
 ### Weight persistence
 
 ```ts
@@ -515,6 +569,8 @@ interface MemoryEntry {
   type?      : FactType;     // 'text' | 'json' | 'number' | 'boolean'
   tags?      : string[];     // for grouping/filtering
   importance?: number;       // 0–1, default 0.5; higher facts appear first in prompts
+  validFrom? : number;       // when the current content became true
+  history?   : FactVersion[]; // superseded versions, oldest first (with historyLimit)
 }
 ```
 

@@ -17,6 +17,7 @@ capture that won't let a durable correction go unrecorded.
 - `memory_recall_by_tag(tag, [limit])` — everything under a tag.
 - `memory_remember(key, content, [tags], [importance], [ttlMs])` — store ONE durable fact.
   `ttlMs` is MILLISECONDS (one day = 86400000).
+- `memory_history(key, [at])` — how a fact changed, or what it said at an ISO time.
 - `memory_forget(key)` — drop a superseded fact.
 - `memory_compact(keys)` — stub facts the local Evermind has absorbed (proven by a
   recall probe; the original is archived, so recall still returns it).
