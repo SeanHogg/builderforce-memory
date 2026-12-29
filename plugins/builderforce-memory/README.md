@@ -38,6 +38,8 @@ re-inject the same facts on every turn.
 other MCP host you have wired up (Cursor, Windsurf, VS Code, Claude Desktop, …)
 via `npx -y @seanhogg/builderforce-memory-mcp builderforce-memory-install`.
 Override with `BUILDERFORCE_MEMORY_FILE`.
+Older installs at `~/.claude/builderforce-memory/memory.json` are imported
+automatically on first run when the shared store does not exist yet.
 
 ## License
 

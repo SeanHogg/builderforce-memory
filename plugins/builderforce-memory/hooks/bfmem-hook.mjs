@@ -167,7 +167,9 @@ function loadLedger(sid) {
 }
 function saveLedger(sid, set) {
     if (!sid) return; // no id → no dedup state to persist (safe fallback)
-    try { fs.writeFileSync(ledgerFile(sid), JSON.stringify([...set].slice(-500))); } catch { /* best effort */ }
+    try { fs.writeFileSync(ledgerFile(sid), JSON.stringify([...set].slice(-500))); } catch {
+      // error-logging: ledger is a dedup hint; a failed write only risks a repeated memory
+    }
 }
 
 if (mode === "--precompact") {
@@ -183,7 +185,9 @@ if (mode === "--recall") {
         const j = JSON.parse(readStdin() || "{}");
         prompt = typeof j.prompt === "string" ? j.prompt : "";
         sid = typeof j.session_id === "string" ? j.session_id : "";
-    } catch { /* no input */ }
+    } catch {
+      // error-logging: hook input is optional; no stdin means nothing to recall
+    }
     if (!prompt) process.exit(0);
     const entries = loadEntries();
     if (entries.length === 0) process.exit(0);
@@ -214,7 +218,9 @@ if (mode === "--recall") {
 
 if (mode === "--capture") {
     let input = {};
-    try { input = JSON.parse(readStdin() || "{}"); } catch { /* no input */ }
+    try { input = JSON.parse(readStdin() || "{}"); } catch {
+      // error-logging: hook input is optional; treat missing stdin as empty
+    }
     if (input.stop_hook_active) process.exit(0);
     const tpath = input.transcript_path;
     if (!tpath || typeof tpath !== "string") process.exit(0);
@@ -231,7 +237,9 @@ if (mode === "--capture") {
     } catch { process.exit(0); }
 
     const msgs = [];
-    for (const ln of raw.split("\n")) { if (ln.trim()) { try { msgs.push(JSON.parse(ln)); } catch { /* partial */ } } }
+    for (const ln of raw.split("\n")) { if (ln.trim()) { try { msgs.push(JSON.parse(ln)); } catch {
+      // error-logging: partial or non-JSON transcript lines are skipped
+    } } }
 
     // The harness also writes user-role entries the person never typed. A subagent
     // hand-back or a background-task notification is a whole entry of harness text, so
@@ -312,7 +320,9 @@ try {
     const j = JSON.parse(readStdin() || "{}");
     if (typeof j.source === "string") src = j.source;
     if (typeof j.session_id === "string") sessionId = j.session_id;
-} catch { /* no input */ }
+} catch {
+  // error-logging: hook input is optional; defaults apply
+}
 
 const entries = loadEntries();
 if (entries.length === 0) {
