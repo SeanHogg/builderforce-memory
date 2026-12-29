@@ -33,7 +33,6 @@ import {
 } from '../storage/types.js';
 import { SemanticRecall } from './SemanticRecall.js';
 import { entriesAsOf, isExpired, liveEntries, rememberInput, toEntry, toImportRecord, versionsOf, type WriteDefaults } from './records.js';
-import { packToTokenBudget } from './tokenBudget.js';
 import { TtlSweeper } from './ttlSweeper.js';
 import type {
     FactHistoryEntry,
@@ -309,7 +308,9 @@ export class MemoryStore {
             query, topK, runtime,
             asOf === undefined ? ranking : { ...ranking, now: ranking.now ?? asOf },
         );
-        return maxTokens === undefined ? ranked : { ...ranked, hits: packToTokenBudget(ranked.hits, maxTokens) };
+        if (maxTokens === undefined) return ranked;
+        const { packToTokenBudget } = await import('./tokenBudget.js');
+        return { ...ranked, hits: packToTokenBudget(ranked.hits, maxTokens) };
     }
 
     /**

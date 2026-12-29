@@ -14,11 +14,8 @@
 
 import { tokenize, jaccardSimilarity } from '../similarity/index.js';
 import type { RetrievalCandidate, HybridRetrieveOptions } from '../retrieval/index.js';
-import { hybridRetrieve } from '../retrieval/HybridRetriever.js';
 import { denseSearch, HnswIndex } from '../retrieval/hnsw.js';
-import { extractEntities } from '../retrieval/entityArm.js';
 import { compareScoreThenId } from '../retrieval/order.js';
-import { contentTokens } from '../retrieval/recallTerms.js';
 import type { MemoryEntry, RankedRecall, ScoredMemory, SSMRuntimeRef } from './types.js';
 
 export interface SemanticRecallOptions {
@@ -39,12 +36,10 @@ function embedderFingerprint(runtime: SSMRuntimeRef): string | undefined {
 class ContentCache<T> {
     private _values: ReadonlyMap<string, T> = new Map();
 
-    constructor(private readonly _derive: (content: string) => T) {}
-
     /** The values for `all`: derives the new contents and forgets those no longer there. */
-    sync(all: readonly MemoryEntry[]): ReadonlyMap<string, T> {
+    sync(all: readonly MemoryEntry[], derive: (content: string) => T): ReadonlyMap<string, T> {
         const previous = this._values;
-        this._values = new Map(all.map(({ content }) => [content, previous.get(content) ?? this._derive(content)]));
+        this._values = new Map(all.map(({ content }) => [content, previous.get(content) ?? derive(content)]));
         return this._values;
     }
 }
@@ -66,8 +61,8 @@ export class SemanticRecall {
     private _denseRuntime: unknown = null;
     private _denseFingerprint: string | undefined;
     /** Filled only while the ranking option that reads them is on. */
-    private readonly _entities = new ContentCache(extractEntities);
-    private readonly _terms = new ContentCache(contentTokens);
+    private readonly _entities = new ContentCache<string[]>();
+    private readonly _terms = new ContentCache<string[]>();
 
     constructor(private readonly _opts: SemanticRecallOptions) {}
 
@@ -128,11 +123,12 @@ export class SemanticRecall {
         opts?: HybridRetrieveOptions,
     ): Promise<RankedRecall> {
         if (all.length === 0) return { hits: [], method: 'lexical' };
+        const { hybridRetrieve, extractEntities, contentTokens } = await import('./ranking.js');
         const canEmbed = runtime != null && typeof runtime.embed === 'function';
         const fingerprint = embedderFingerprint(runtime);
         const queryVec = canEmbed ? await this._embed(runtime, query, fingerprint) ?? undefined : undefined;
-        const entities = (opts?.entityWeight ?? 0) > 0 ? this._entities.sync(all) : undefined;
-        const terms = opts?.contentTerms ? this._terms.sync(all) : undefined;
+        const entities = (opts?.entityWeight ?? 0) > 0 ? this._entities.sync(all, extractEntities) : undefined;
+        const terms = opts?.contentTerms ? this._terms.sync(all, contentTokens) : undefined;
         const candidates: RetrievalCandidate[] = [];
         for (const entry of all) {
             const embedded = queryVec ? await this._embed(runtime, entry.content, fingerprint) : null;
