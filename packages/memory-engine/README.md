@@ -1,6 +1,6 @@
 # @seanhogg/builderforce-memory-engine
 
-> BuilderForce Agent Memory — **engine layer**. On-device models for JavaScript: WebGPU Mamba-1/2/3 and hybrid models, the CPU `EvermindLM`, training, import and export. *(Successor to the git-only `mambacode.js` engine, which was never published to npm.)*
+> BuilderForce Memory — **engine layer**. On-device models for JavaScript: WebGPU Mamba-1/2/3 and hybrid models, the CPU `EvermindLM`, training, import and export. *(Successor to the git-only `mambacode.js` engine, which was never published to npm.)*
 
 [![npm](https://img.shields.io/npm/v/@seanhogg/builderforce-memory-engine)](https://www.npmjs.com/package/@seanhogg/builderforce-memory-engine)
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
@@ -8,9 +8,9 @@
 `@seanhogg/builderforce-memory-engine` is a **TypeScript-first** library that brings the Mamba family of State Space Models to the browser via WebGPU. It ships **Mamba-2** (SSD), **Mamba-3** (complex-valued MIMO + ET discretisation), and **hybrid attention** layers, while remaining fully backward-compatible with Mamba-1 checkpoints. It is the zero-runtime-dep engine consumed by [`@seanhogg/builderforce-memory`](../memory) (the runtime layer).
 
 ## Where this fits
-Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([definitions](https://github.com/SeanHogg/Builderforce.ai/blob/main/docs/specs/README.md)). This package serves **every stage**: the SSM engine that powers Evermind memory and local inference.
+Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([definitions](https://github.com/SeanHogg/Builderforce.ai/blob/main/docs/specs/README.md)). This package serves **every stage**: the SSM engine that powers BuilderForce model memory and local inference.
 
-> **Technical report & peer review.** The kernels and discretisations here are specified mathematically in the Evermind technical report ([`../../publication/evermind/`](../../publication/evermind)). Its adversarial [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md) flags engine-level items worth knowing before depending on them at scale: the "parallel" selective scan walks tiles sequentially, the Mamba-3 kernel's `softplus` is the unstable `log(1+exp(v))` form, and GPU storage buffers are allocated per call. Tracked as `EVM-1/EVM-8`. Several of these were addressed in the v2026.6.33–v2026.6.35 hardening (e.g. stable softplus); the engine also now ships a benchmarking harness (`src/bench/`). See the resolution addendum in [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md).
+> **Technical report & peer review.** The kernels and discretisations here are specified mathematically in the BuilderForce Models technical report ([`../../publication/evermind/`](../../publication/evermind)). Its adversarial [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md) flags engine-level items worth knowing before depending on them at scale: the "parallel" selective scan walks tiles sequentially, the Mamba-3 kernel's `softplus` is the unstable `log(1+exp(v))` form, and GPU storage buffers are allocated per call. Tracked as `EVM-1/EVM-8`. Several of these were addressed in the v2026.6.33–v2026.6.35 hardening (e.g. stable softplus); the engine also now ships a benchmarking harness (`src/bench/`). See the resolution addendum in [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md).
 
 ---
 
@@ -19,10 +19,10 @@ Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([
 | Group | Main exports |
 |---|---|
 | Mamba and hybrid models (WebGPU) | `HybridMambaModel`, `MambaModel`, `Mamba1Block`, `Mamba2Block`, `Mamba3Block`, `AttentionBlock` |
-| Evermind language model (CPU) | `EvermindLM`, `EvermindLMTrainer`, and `EvermindTextEmbedder` for embeddings without a GPU |
+| BuilderForce language model (CPU) | `EvermindLM`, `EvermindLMTrainer`, and `EvermindTextEmbedder` for embeddings without a GPU |
 | Mixture of experts | `SharedExpertMoE`, `MoETrainer` |
 | Training | `MambaTrainer`, `LoRAAdapter`, `EvermindLMLoRA`, `quantizeBase` (QLoRA), `DynamicLossScaler` (mixed precision) |
-| Model packages and federated learning | `EvermindModelPackage`, `adaptAndDiff`, `mergeCheckpointDiffs`. See [Evermind learning pipeline](#evermind-learning-pipeline) |
+| Model packages and federated learning | `EvermindModelPackage`, `adaptAndDiff`, `mergeCheckpointDiffs`. See [BuilderForce model learning pipeline](#builderforce-model-learning-pipeline) |
 | Export | `exportEvermind`, `exportSafetensors`, `exportOnnx`, `exportGguf` |
 | Import | `importEvermind`, `safetensorsToTensors`, and `portForeignMamba` for Mamba, Falcon Mamba and Codestral Mamba weights |
 | Image and video codecs | `ImageRVQCodec`, `VideoRVQCodec`, `MultimodalVocab`, `generateImage`, `generateVideo` |
@@ -82,7 +82,7 @@ console.log(cmp.summary); // "Candidate wins: 8.3% lower perplexity (…)"
 const result = trainAndBenchmark(corpus, { epochs: 30, heldOutRatio: 0.25 });
 ```
 
-Metrics: held-out perplexity, bits-per-token, top-1/top-k next-token accuracy, and forward throughput. 14 unit tests in `tests/bench.test.ts`. This is the measurement instrument behind the Evermind technical report's H2/H3 hypotheses, and it drives the Studio's on-device benchmark scorecard.
+Metrics: held-out perplexity, bits-per-token, top-1/top-k next-token accuracy, and forward throughput. 14 unit tests in `tests/bench.test.ts`. This is the measurement instrument behind the BuilderForce Models technical report's H2/H3 hypotheses, and it drives the Studio's on-device benchmark scorecard.
 
 ### Adaptation cost
 
@@ -109,9 +109,9 @@ No held-out quality score is published yet. Full results are in the
 
 ---
 
-## Evermind learning pipeline
+## BuilderForce model learning pipeline
 
-`src/evermind/` is the engine half of the Evermind module. Every learner that contributes to a shared Evermind runs the same code:
+`src/evermind/` is the engine half of the model module. Every learner that contributes to a shared BuilderForce model runs the same code:
 
 | Export | What it does |
 |---|---|

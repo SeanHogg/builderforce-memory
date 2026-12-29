@@ -5,12 +5,12 @@
 [![npm](https://img.shields.io/npm/v/@seanhogg/builderforce-memory)](https://www.npmjs.com/package/@seanhogg/builderforce-memory)
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 
-`@seanhogg/builderforce-memory` is the **runtime layer** of BuilderForce Agent Memory — built on [`@seanhogg/builderforce-memory-engine`](https://www.npmjs.com/package/@seanhogg/builderforce-memory-engine). Most subpaths need no GPU and no engine: import only what you use. The root entry adds model sessions, routing and distillation. *(Formerly published as `@seanhogg/ssmjs`.)*
+`@seanhogg/builderforce-memory` is the **runtime layer** of BuilderForce Memory — built on [`@seanhogg/builderforce-memory-engine`](https://www.npmjs.com/package/@seanhogg/builderforce-memory-engine). Most subpaths need no GPU and no engine: import only what you use. The root entry adds model sessions, routing and distillation. *(Formerly published as `@seanhogg/ssmjs`.)*
 
 ## Where this fits
-Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([definitions](https://github.com/SeanHogg/Builderforce.ai/blob/main/docs/specs/README.md)). This package serves **every stage**: Evermind, the agent memory and knowledge layer that the other stages read from and write to.
+Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([definitions](https://github.com/SeanHogg/Builderforce.ai/blob/main/docs/specs/README.md)). This package serves **every stage**: BuilderForce Memory, the agent memory and knowledge layer that the other stages read from and write to.
 
-> **Technical report & peer review.** The runtime's design — Write-Through Cognition, hybrid recall, the inference router, and online distillation — is specified in the Evermind technical report ([`../../publication/evermind/`](../../publication/evermind)). Its adversarial [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md) is candid about runtime-level gaps to weigh before production: recall is an `O(N)` scan with no ANN index and frequently uses the lexical (Jaccard) fallback rather than dense embeddings; the "stable subject key" is **caller-supplied and not yet canonicalized** (so the single-incumbent guarantee rests on an unenforced precondition); recalled facts are injected unsanitized (memory-poisoning surface); and the online loop has no catastrophic-forgetting guard. Tracked as `EVM-1…EVM-8`. These have since been resolved in the v2026.6.34 hardening — an HNSW ANN index (`src/retrieval/hnsw.ts`) gates the exact scan, a subject-key canonicalizer (`src/cognition/canonicalize.ts`) runs inside `commit()`, recall is fenced, and the online loop has a forgetting guard — and the engine now ships a benchmarking harness for measured quality. See the resolution addendum in [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md).
+> **Technical report & peer review.** The runtime's design — Write-Through Cognition, hybrid recall, the inference router, and online distillation — is specified in the BuilderForce Models technical report ([`../../publication/evermind/`](../../publication/evermind)). Its adversarial [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md) is candid about runtime-level gaps to weigh before production: recall is an `O(N)` scan with no ANN index and frequently uses the lexical (Jaccard) fallback rather than dense embeddings; the "stable subject key" is **caller-supplied and not yet canonicalized** (so the single-incumbent guarantee rests on an unenforced precondition); recalled facts are injected unsanitized (memory-poisoning surface); and the online loop has no catastrophic-forgetting guard. Tracked as `EVM-1…EVM-8`. These have since been resolved in the v2026.6.34 hardening — an HNSW ANN index (`src/retrieval/hnsw.ts`) gates the exact scan, a subject-key canonicalizer (`src/cognition/canonicalize.ts`) runs inside `commit()`, recall is fenced, and the online loop has a forgetting guard — and the engine now ships a benchmarking harness for measured quality. See the resolution addendum in [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md).
 
 ---
 
@@ -29,7 +29,7 @@ Import from `@seanhogg/builderforce-memory` or one of its subpaths.
 | `./working` | In-run working memory and code maps. See [Working memory](#working-memory-and-code-maps-seanhoggbuilderforce-memoryworking) |
 | `./workspace` | The `.builderforce/` folder layout and memory files. See [Workspace layout](#workspace-layout-and-memory-files-seanhoggbuilderforce-memoryworkspace) |
 | `./handoff` | `packHandoff` fits a conversation into another model's window (`handoffBudget`); `volatileTail` builds the per-turn message that keeps the prompt cache warm |
-| `./evermind` | Project recall and serving an Evermind model. See [Evermind](#evermind-recall-and-serving-seanhoggbuilderforce-memoryevermind) |
+| `./evermind` | Project recall and serving a BuilderForce model. See [BuilderForce model recall and serving](#builderforce-model-recall-and-serving-seanhoggbuilderforce-memoryevermind) |
 | `./distillation` | The distillation engine and its ports. See [Distillation](#distillation) |
 | `./ingest`, `./vectorstore`, `./rag` | Ingestion pipelines, vector-store adapters and scoped, cited retrieval. See [Enterprise architecture](../../README.md#enterprise-architecture) |
 | `./orchestration`, `./telemetry`, `./eval` | Agent graphs, tracing and cost metrics, and the evaluation gate. See [Enterprise architecture](../../README.md#enterprise-architecture) |
@@ -190,14 +190,14 @@ Generic build step types (compose your own pipeline via the step registry):
 
 ---
 
-## Evermind recall and serving (`@seanhogg/builderforce-memory/evermind`)
+## BuilderForce model recall and serving (`@seanhogg/builderforce-memory/evermind`)
 
 A dependency-free subpath a browser chat client can import without the rest of the runtime.
 
 ### Recall
 
 
-- `EvermindRecallItem`, `EvermindRecallResult` — what a project Evermind recall returns.
+- `EvermindRecallItem`, `EvermindRecallResult` — what a project model recall returns.
 - `rankEvermindRecall`, `hashRecallQuery` — the lexical recall ranker.
 - `countReconciledMemories` — which recalled memories an answer restates (write-through reconcile).
 - `formatEvermindMemoryBlock` — the recalled-memory prompt block, each item neutralised with `sanitizeRecalledFact`.
@@ -207,7 +207,7 @@ A dependency-free subpath a browser chat client can import without the rest of t
 
 You pass the model and tokenizer in; the subpath itself does not load the engine.
 
-- `generateEvermindText` — answers a chat with an Evermind model, within a token limit and a time budget (`deadlineMs`).
+- `generateEvermindText` — answers a chat with a BuilderForce model, within a token limit and a time budget (`deadlineMs`).
 - `generateEvermindWithTools` — the same, with tool calls. `planEvermindToolCall` picks the tool and fills its arguments; the JSON structure comes from the tool's schema, so a call is always well formed.
 - `assessTextCoherence` — rejects garbled output, so the caller can fall back to another model.
 
@@ -795,7 +795,7 @@ No logic changes are required, only the import path.
 
 ## BuilderForce Agents Integration
 
-@seanhogg/builderforce-memory is the runtime behind **Evermind** in [BuilderForce Agents](https://builderforce.ai)'s gateway. It runs the SSM as a full generative model — not memory-only: a request pinned to a published Evermind model is served here, on-device, instead of being forwarded to an external frontier vendor. It also provides the write-through knowledge memory and recall that ride alongside generation, so a corrected fact stays corrected across sessions. External frontier models (Claude/GPT) remain routable when you want them, but they are no longer the required cortex.
+@seanhogg/builderforce-memory is the runtime behind **BuilderForce Models** in [BuilderForce Agents](https://builderforce.ai)'s gateway. It runs the SSM as a full generative model — not memory-only: a request pinned to a published BuilderForce model is served here, on-device, instead of being forwarded to an external frontier vendor. It also provides the write-through knowledge memory and recall that ride alongside generation, so a corrected fact stays corrected across sessions. External frontier models (Claude/GPT) remain routable when you want them, but they are no longer the required cortex.
 
 The `SsmMemoryService` class in BuilderForce Agents's `src/infra/ssm-memory-service.ts` wraps an `SSMRuntime` + `SSMAgent` + `MemoryStore` triplet:
 

@@ -1,14 +1,14 @@
-# ML task catalog — non-LLM learning for Evermind
+# ML task catalog — non-LLM learning for BuilderForce Models
 
 | | |
 |---|---|
 | Status | Approved 2026-10-20 — building |
 | Package | `packages/memory-engine` (new `src/ml/`) |
-| Why here | Evermind's private model, facts, experience and training already live in this repo; Synapse (`builderforce-inference/crates/bf-memory`) "keeps nothing of Evermind itself". |
+| Why here | The private BuilderForce model, its facts, experience and training already live in this repo; BuilderForce Desktop (`builderforce-inference/crates/bf-memory`) "keeps nothing of BuilderForce Models itself". |
 
 ## 1. The goal
 
-Make Evermind better at learning on the person's own machine, without a GPU and
+Make BuilderForce Models better at learning on the person's own machine, without a GPU and
 without an LLM call, by giving it small, purpose-built models for bounded questions:
 
 - **What to learn from.** Score, de-duplicate and filter the experience corpus before
@@ -65,7 +65,7 @@ export type ClassicalAlgorithm =
 - **One trainer seam** (`ml/train.ts`): heads train through the extracted
   `LimbicTrainer` logic (renamed `HeadTrainer`, with `LimbicTrainer` a thin
   registration over it); classical models fit in closed form or by small iteration.
-  Trained state is stored with the Evermind package (`evermind/package.ts` manifest
+  Trained state is stored with the BuilderForce model package (`evermind/package.ts` manifest
   gains `mlHeads`), so it travels with the person's model and merges like it.
 - **Pure and portable**: no `vscode`, no DOM, no network in `ml/`; a cloud engine is
   a port the host supplies (Builderforce.ai passes its gateway client).

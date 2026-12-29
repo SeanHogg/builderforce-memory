@@ -12,7 +12,7 @@ Codex CLI. They share one store. Options are in
 
 **Tools:** recall, get, recall by tag, remember, forget, compact and restore. With a workspace key,
 token usage and model efficiency. Opt-in, recorded demonstrations and procedures. See
-[the tool contract](#the-tool-contract-v2) and [Experience](#experience--what-evermind-has-done-opt-in).
+[the tool contract](#the-tool-contract-v2) and [Experience](#experience--what-builderforce-has-done-opt-in).
 
 | Entry point | What it is |
 |---|---|
@@ -37,9 +37,9 @@ It exposes [`@seanhogg/builderforce-memory`](../memory) through one tool core ov
 Memory installs `@seanhogg/builderforce-mcp` automatically. The stdio and HTTP servers advertise names like `memory__recall` and accept existing calls to `memory_recall`. Both use the shared output policy. The Agent SDK transport also applies that policy and retains its tool names for existing allow-lists. The installer CLI and programmatic installer use the shared config codec to preserve comments in JSONC host files.
 
 ## Where this fits
-Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([definitions](https://github.com/SeanHogg/Builderforce.ai/blob/main/docs/specs/README.md)). This package serves **Make**: exposes Evermind memory to any MCP client so agents recall instead of re-reading.
+Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([definitions](https://github.com/SeanHogg/Builderforce.ai/blob/main/docs/specs/README.md)). This package serves **Make**: exposes BuilderForce Memory to any MCP client so agents recall instead of re-reading.
 
-> **Technical report & peer review.** This transport is reviewed in the Evermind technical report's adversarial [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md). Since v2026.6.34 the HTTP handler compares tokens in constant time and isolates tenants: a bearer token selects that tenant's own backend (`tenants` map or `resolveBackend`), an unknown token is rejected, and an optional rate limit applies per tenant. See the resolution addendum in `PEER-REVIEW.md` (tracked as `EVM-3`).
+> **Technical report & peer review.** This transport is reviewed in the BuilderForce Models technical report's adversarial [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md). Since v2026.6.34 the HTTP handler compares tokens in constant time and isolates tenants: a bearer token selects that tenant's own backend (`tenants` map or `resolveBackend`), an unknown token is rejected, and an optional rate limit applies per tenant. See the resolution addendum in `PEER-REVIEW.md` (tracked as `EVM-3`).
 
 ## Why this saves tokens
 
@@ -50,7 +50,7 @@ your whole memory file into every prompt. That only pays off if recall is
 - `memory_recall` returns a **ranked top-K** (default 5, hard-capped), never the store.
 - Each entry's content is **truncated** (default 500 chars) before it hits context.
 - There is **no "return everything" tool** — a dump-all is more expensive than inlining.
-- `memory_compact` shrinks a fact the local Evermind has already ABSORBED down to a
+- `memory_compact` shrinks a fact the local model has already ABSORBED down to a
   one-line pointer stub, so it stops filling context. It is **lossless**: a recall probe
   must pass first, and the original is archived (recall still returns it) — see below.
   It writes **through the live store**, which keeps memory and the on-disk snapshot in
@@ -106,7 +106,7 @@ The server also registers these memory tools (not part of the shared contract):
 | `memory_get` | `key` (required) | Fetch one memory by its exact key. |
 | `memory_recall_by_tag` | `tag` (required), `limit` | List memories carrying a tag. |
 | `memory_history` | `key` (required), `at` | Past versions of a memory, newest first, or only what it said at the ISO time `at`. |
-| `memory_compact` | `keys` (required), `stub`, `version`, `maxChars` | Write tool. Losslessly stub memories the local Evermind already answers; see "Compaction rules" below. |
+| `memory_compact` | `keys` (required), `stub`, `version`, `maxChars` | Write tool. Losslessly stub memories the local model already answers; see "Compaction rules" below. |
 | `memory_restore` | `json`, `file` (stdio bin only) | Write tool. Restore the text of `(content lost)` stubs from an export. |
 
 `memory_compact` and `memory_restore` are only registered on a writable backend, and `memory_history` only on a backend that has `history`.
@@ -174,7 +174,7 @@ steady-state cost is one `stat` and there is no write-loop.
 ### SSM-embedding recall — including on a headless host (no GPU)
 
 With no model configured the local backend ranks recall **lexically** (BM25). Point it
-at an Evermind checkpoint and the ordering becomes the SSM embedding's cosine ranking
+at a BuilderForce model checkpoint and the ordering becomes the SSM embedding's cosine ranking
 **fused with** the lexical one (Reciprocal Rank Fusion — dense ⊕ sparse, so exact
 tokens like identifiers and error codes are still caught). Every `memory_recall`
 result names the ranker it used, so a degrade to lexical is never silent:
@@ -199,7 +199,7 @@ fingerprint, so an adapted checkpoint invalidates them), because a per-session
 subprocess that re-embedded the whole store on its first recall would cost more than
 the lexical ranking it replaces.
 
-In-process hosts pass an embedder directly — reuse an already-loaded GPU Evermind
+In-process hosts pass an embedder directly — reuse an already-loaded GPU BuilderForce model
 runtime rather than standing up a second model:
 
 ```ts
@@ -208,7 +208,7 @@ const backend = await createLocalMemoryStoreBackend({ runtime: ssmMemoryService.
 
 Either way, recall quality improves automatically as that model is adapted/distilled.
 
-## Experience — what Evermind has done (opt-in)
+## Experience — what BuilderForce has done (opt-in)
 
 Facts are one kind of learned item; **experience** is another. An *episode* is a
 recorded demonstration (a program and the UI steps a person took in it), a *procedure* is
@@ -217,7 +217,7 @@ irreversible clicks gated for approval), and a *run* is one execution with its a
 trail. The domain lives in `@seanhogg/builderforce-memory-engine`; this server keeps it
 durable and exposes it.
 
-Set `BUILDERFORCE_MEMORY_EXPERIENCE=1` to register the tools (Synapse does). Off by
+Set `BUILDERFORCE_MEMORY_EXPERIENCE=1` to register the tools (BuilderForce Desktop does). Off by
 default, so ordinary coding-agent installs never carry them in their tool list.
 
 | Tools | |
@@ -346,11 +346,11 @@ The stub format that `memory_compact` writes (`[absorbed→Evermind vN] <first l
 
 **Lossless contract** (what every compactor must do, in order):
 
-1. `planLosslessCompaction(candidates, { probe, version })` — the structural rules (`planCompaction`: skip stubs, never grow an entry) **plus a recall probe**: `probeQuestionFor(key, content)` blanks the fact's most identifying token and the local Evermind must supply it (`probePasses`). No probe, or a wrong answer, leaves the fact uncompacted (`no_probe` / `probe_failed`).
+1. `planLosslessCompaction(candidates, { probe, version })` — the structural rules (`planCompaction`: skip stubs, never grow an entry) **plus a recall probe**: `probeQuestionFor(key, content)` blanks the fact's most identifying token and the local model must supply it (`probePasses`). No probe, or a wrong answer, leaves the fact uncompacted (`no_probe` / `probe_failed`).
 2. Archive every write's `archive` row (`mergeArchive` into `defaultArchiveFile(memoryFile)` → `memory.archive.json`) — durably, **before** any stub is written. The archive sits outside the snapshot, is only merged into and never pruned, so it survives snapshot rewrites, `forget`, and the 10,000-entry cap.
 3. Write the stubs.
 
-Reads resolve a stub to its archived original (`RecallHit.content` = full text, `RecallHit.stub` = the stored stub). A stub with **no** archive is `contentLost`: tools and the Claude Code hooks label it `CONTENT_LOST_LABEL` — *"(content lost — re-verify before relying on it)"* — and the hooks importance-demote it. `memory_restore` (`file` on the stdio bin, inline `json` everywhere) brings the text back from `[{key, content}]` or the Evermind coordinator's `[{id, text}]` `mem:` dump: matched by key (an `id` loses its `mem:` prefix), else uniquely by first line against the stub's pointer; the text is archived beside the stub, so the token saving stays.
+Reads resolve a stub to its archived original (`RecallHit.content` = full text, `RecallHit.stub` = the stored stub). A stub with **no** archive is `contentLost`: tools and the Claude Code hooks label it `CONTENT_LOST_LABEL` — *"(content lost — re-verify before relying on it)"* — and the hooks importance-demote it. `memory_restore` (`file` on the stdio bin, inline `json` everywhere) brings the text back from `[{key, content}]` or the BuilderForce model coordinator's `[{id, text}]` `mem:` dump: matched by key (an `id` loses its `mem:` prefix), else uniquely by first line against the stub's pointer; the text is archived beside the stub, so the token saving stays.
 
 Every overwrite of a shared store file (`SharedJsonFile`: the snapshot, the archive, `experience.json`) first rotates the previous version into `<file>.bak.1` … `.bak.3`.
 

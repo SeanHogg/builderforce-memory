@@ -1,4 +1,4 @@
-# BuilderForce Agent Memory
+# BuilderForce Memory
 
 > Part of [Builderforce open source](https://builderforce.ai/open-source): the MIT projects Builderforce.ai is built on.
 
@@ -8,15 +8,15 @@ Memory and knowledge for **any AI agent**, with the model that can serve it. It 
 - **A directory knowledge graph**: reviews a folder into linked facts that go stale when their source changes.
 - **Enterprise RAG**: ingestion, vector-store adapters and tenant-scoped retrieval with citations.
 - **Agent orchestration, telemetry and evaluation**: resumable agent graphs, cost and latency tracing, and a launch gate.
-- **An on-device model engine**: WebGPU Mamba models and the CPU Evermind language model, with training, import and export.
+- **An on-device model engine**: WebGPU Mamba models and the CPU language model behind BuilderForce Models, with training, import and export.
 - **An MCP server** with a one-command installer for Claude Code, Cursor, VS Code and other MCP hosts.
 
 To give your coding agent memory now, run `npx -y -p @seanhogg/builderforce-memory-mcp builderforce-memory-install`.
 
 ## Where this fits
-Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([definitions](https://github.com/SeanHogg/Builderforce.ai/blob/main/docs/specs/README.md)). This repo is **Evermind**, the state and knowledge layer under **every stage**: agents remember and recall instead of re-reading, and what one stage learns is available to the next.
+Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([definitions](https://github.com/SeanHogg/Builderforce.ai/blob/main/docs/specs/README.md)). This repo is **BuilderForce Memory**, with the engine behind BuilderForce Models. (`Evermind*` API names are kept for compatibility.) It is the state and knowledge layer under **every stage**: agents remember and recall instead of re-reading, and what one stage learns is available to the next.
 
-**[BuilderForce.ai](https://builderforce.ai) is the flagship deployment**, not the boundary: it trains a custom SSM in the browser, exports a model, and pushes it to an agent runtime where it runs as **Evermind — the model itself**, not just memory bolted onto someone else's LLM. Evermind is the whole brain: its own shared-expert generator (the *cortex* that does reasoning and language), a write-through knowledge memory (the *hippocampus*), and a trainable affective layer (the *limbic* system). A request can be served by Evermind directly — `evermind/<ref>` traffic is generated on-device, not forwarded to Claude/GPT — and external frontier models stay an *optional* routing choice rather than a hard dependency. The same framework is reusable by other agents off the shelf.
+**[BuilderForce.ai](https://builderforce.ai) is the flagship deployment**, not the boundary: it trains a custom SSM in the browser, exports a model, and pushes it to an agent runtime where it runs as **a BuilderForce model — the model itself**, not just memory bolted onto someone else's LLM. A BuilderForce model is the whole brain: its own shared-expert generator (the *cortex* that does reasoning and language), a write-through knowledge memory (the *hippocampus*), and a trainable affective layer (the *limbic* system). A request can be served by BuilderForce Models directly — `evermind/<ref>` traffic is generated on-device, not forwarded to Claude/GPT — and external frontier models stay an *optional* routing choice rather than a hard dependency. The same framework is reusable by other agents off the shelf.
 
 ## Packages
 
@@ -69,7 +69,7 @@ Model quality and token savings in live use have no published result yet.
 
 ## Cutting token cost
 
-Agent Memory ships three layers that reduce LLM spend, in increasing power. All are **portable** — the same code runs in the browser (WebGPU SSM) and in Node (through the `webgpu` package) because the embedder and storage are injected, never hard-wired.
+BuilderForce Memory ships three layers that reduce LLM spend, in increasing power. All are **portable** — the same code runs in the browser (WebGPU SSM) and in Node (through the `webgpu` package) because the embedder and storage are injected, never hard-wired.
 
 | Layer | What it does | Saves |
 |---|---|---|
@@ -113,18 +113,18 @@ Two more levers sit in the `/working` subpath, for agent loops rather than singl
 
 ### Compaction is lossless
 
-`memory_compact` (in [`memory-mcp`](packages/memory-mcp)) shrinks a fact the local Evermind has absorbed to a one-line `[absorbed→Evermind vN] <first line>` stub — but never at the cost of the fact:
+`memory_compact` (in [`memory-mcp`](packages/memory-mcp)) shrinks a fact the local model has absorbed to a one-line `[absorbed→Evermind vN] <first line>` stub — but never at the cost of the fact:
 
-- **Probe first.** A cloze question generated from the fact is put to the configured Evermind (`BUILDERFORCE_MEMORY_MODEL`). If the model cannot answer it, or no model is loaded, the fact stays uncompacted and the tool says why.
+- **Probe first.** A cloze question generated from the fact is put to the configured BuilderForce model (`BUILDERFORCE_MEMORY_MODEL`). If the model cannot answer it, or no model is loaded, the fact stays uncompacted and the tool says why.
 - **Archive before stub.** The full original is written to `memory.archive.json` beside the snapshot *before* the body becomes a stub. The archive is merged into, never pruned, so it survives the snapshot being rebuilt or rewritten by another process and the 10,000-entry cap's eviction. `memory_recall` / `memory_get` resolve a stub to its archived original.
 - **Backups.** Every overwrite of a shared store file rotates the previous version into `.bak.1` … `.bak.3`.
-- **Lost content is labelled, then recoverable.** A stub with no archived original (compacted before archiving existed) is flagged `contentLost`: the boot log counts them, and recall plus the Claude Code SessionStart / UserPromptSubmit hooks inject them importance-demoted with the label *"(content lost — re-verify before relying on it)"*. `memory_restore` brings the text back from a `[{key, content}]` export or the Evermind coordinator's `[{id, text}]` `mem:` dump (matched by key, else uniquely by first line), archiving it beside the stub.
+- **Lost content is labelled, then recoverable.** A stub with no archived original (compacted before archiving existed) is flagged `contentLost`: the boot log counts them, and recall plus the Claude Code SessionStart / UserPromptSubmit hooks inject them importance-demoted with the label *"(content lost — re-verify before relying on it)"*. `memory_restore` brings the text back from a `[{key, content}]` export or the BuilderForce model coordinator's `[{id, text}]` `mem:` dump (matched by key, else uniquely by first line), archiving it beside the stub.
 
 One memory file: the installer, both server bins and the hook script share `resolveMemoryFile()` — `BUILDERFORCE_MEMORY_FILE`, else whichever of `~/.builderforce-memory/memory.json` / the legacy `~/.claude/builderforce-memory/memory.json` holds the live store (the most recently written when both do, logged; neither is deleted), else the canonical path.
 
-## Write-Through Cognition (Evermind)
+## Write-Through Cognition (BuilderForce Models)
 
-Caching keeps *answers* fresh; **cognition keeps *knowledge* fresh.** A frozen model — or an append-only memory — drifts: stale and current facts pile up under different keys until something reconciles them by hand. [`EvermindCognition`](packages/memory/src/cognition/EvermindCognition.ts) closes that gap. It is the model-knowledge analogue of a write-through cache with a conflict resolver, so a belief is **replaced on write**, never appended into a reconciliation backlog. This is what lets Evermind's knowledge stay current without a manual reconcile step.
+Caching keeps *answers* fresh; **cognition keeps *knowledge* fresh.** A frozen model — or an append-only memory — drifts: stale and current facts pile up under different keys until something reconciles them by hand. [`EvermindCognition`](packages/memory/src/cognition/EvermindCognition.ts) closes that gap. It is the model-knowledge analogue of a write-through cache with a conflict resolver, so a belief is **replaced on write**, never appended into a reconciliation backlog. This is what lets BuilderForce Models' knowledge stay current without a manual reconcile step.
 
 Every candidate fact flows through one pipeline:
 
@@ -327,7 +327,7 @@ pnpm lint
 
 ## Migration / redirect plan for the old packages
 
-This monorepo consolidates two packages that previously lived in separate repos (`mambacode.js` and `ssmjs`) whose names described the *technique* rather than the *role*. They are renamed and unified here so that "what they do" is legible: they are Agent Memory.
+This monorepo consolidates two packages that previously lived in separate repos (`mambacode.js` and `ssmjs`) whose names described the *technique* rather than the *role*. They are renamed and unified here so that "what they do" is legible: they are BuilderForce Memory.
 
 | Old package | New package |
 |---|---|
@@ -345,7 +345,7 @@ The old packages (`@seanhogg/mambacode.js`, `@seanhogg/ssmjs`) are superseded. T
 3. **Update consumers' imports**:
    - `@seanhogg/mambacode.js` → `@seanhogg/builderforce-memory-engine`
    - `@seanhogg/ssmjs`        → `@seanhogg/builderforce-memory`
-   The primary in-repo consumer to update is the BuilderForce.ai agent-runtime (which loads the SSM as Evermind — generation plus write-through memory).
+   The primary in-repo consumer to update is the BuilderForce.ai agent-runtime (which loads the SSM as BuilderForce Models — generation plus write-through memory).
 4. The old `SeanHogg/mambacodejs` and `SeanHogg/SSMjs` repos can be archived once consumers are cut over. Full git history from both was preserved into this repo via subtree merge — no history was lost.
 
 ## Consolidated Gap Register
@@ -354,7 +354,7 @@ Open items. Finished ones are in [docs/history.md](docs/history.md).
 
 - **Lint not enforced in CI and likely dirty.** CI runs build + test only. The two packages had divergent ESLint setups (runtime had `@typescript-eslint`, engine did not) now unified into one root config; `pnpm lint` has not been run to green and is absent from the CI gate. Closing this makes lint a real signal instead of decoration.
 - **`tsconfig` not wired for project references / incremental.** Root `tsconfig.json` lists references but the packages aren't `composite: true`, so `tsc -b` incremental builds and editor cross-package go-to-def rely on the built `dist` rather than source. Making the packages composite would speed builds and tighten editor UX.
-- **README claims unverified at runtime.** The "browser-trained SSM → exported model → pushed to agent as Evermind (the model itself, generation + write-through memory)" loop is documented as the product strategy but there is no end-to-end test in this repo exercising export→load→generate/recall across the two packages. An integration test would convert the narrative into a guarantee.
+- **README claims unverified at runtime.** The "browser-trained SSM → exported model → pushed to agent as BuilderForce Models (the model itself, generation + write-through memory)" loop is documented as the product strategy but there is no end-to-end test in this repo exercising export→load→generate/recall across the two packages. An integration test would convert the narrative into a guarantee.
 - **Coverage excludes the WebGPU session layer (`src/session/**`) and barrels (`src/**/index.ts`).** `pnpm test:coverage` enforces global thresholds of 90% statements, 85% branches, 95% functions and 92% lines, but `collectCoverageFrom` skips `src/session/**` — `MambaSession`, the WGSL/WebGPU `complete`/`completeStream`/`evaluate`/`embed` orchestration, `streaming.ts` sampling, `presets.ts`, and IDB weight `persistence.ts`. These bind to `@seanhogg/builderforce-memory-engine` + a GPU and can't be unit-tested without a WebGPU/`MambaModel` mock harness. Closing this = a GPU-or-mock integration harness that drives `MambaSession` end-to-end (also closes the unverified export→load→recall loop noted above). Until then the engine boundary is covered only by the build + the consumers' own tests.
 - **`@seanhogg/builderforce-memory-mcp` zod peer skew (v3 vs v4).** The MCP package now pins `zod@^4.6.7` in `dependencies`, matching the `zod@^4` that `@anthropic-ai/claude-agent-sdk@0.3.163` requires. Remaining: re-verify the SDK transport (`src/transports/sdk.ts`) and the MCP SDK `registerTool` tool shapes against v4-only schema behaviour, then drop this note.
 - **`memory-mcp` tests: unit + transport suites exist; no stdio round-trip yet.** `pnpm --filter @seanhogg/builderforce-memory-mcp test` builds and runs the node:test suites in `packages/memory-mcp/tests/` (`install`, `tools`, `http`, `compaction`, `recall-method`, `experience`, `lossless`) — installer/hook generation, gateway tools, HTTP auth + tenancy, compaction and snapshot freshness, ranker reporting + CPU embedding, experience, and lossless compaction / restore / backups / the memory-file resolver. Residual: no MCP stdio-handshake integration test, and `buildMemoryTools` top-K / truncation caps are exercised only indirectly.

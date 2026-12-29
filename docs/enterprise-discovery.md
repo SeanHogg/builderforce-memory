@@ -1,6 +1,6 @@
 # Enterprise technical discovery
 
-A guide for running the first two technical sessions with a customer deploying Evermind. It exists because most enterprise AI engagements fail on decisions made — or quietly not made — before any integration code is written, and because a discovery session that produces a wish list rather than a set of *decisions with owners* has to be run again.
+A guide for running the first two technical sessions with a customer deploying BuilderForce Models. It exists because most enterprise AI engagements fail on decisions made — or quietly not made — before any integration code is written, and because a discovery session that produces a wish list rather than a set of *decisions with owners* has to be run again.
 
 Every question below maps to a port in `@seanhogg/builderforce-memory`. That mapping is the point: the customer's answer selects an adapter, and an answer we cannot get is a **risk we name out loud** rather than an assumption we bury in a design doc.
 
