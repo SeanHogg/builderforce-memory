@@ -6,6 +6,7 @@ const row = (question_id: string, over: Partial<LongMemEvalRow> = {}): LongMemEv
     question_id,
     question_type: 'single-session-user',
     question: 'Where did I move?',
+    answer: 'Rome',
     question_date: '2023/05/30 (Tue) 23:40',
     haystack_dates: ['2023/05/20 (Sat) 02:21', '2023/05/20 (Sat) 02:21', 'unknown'],
     haystack_session_ids: ['s1', 's1', 's2'],
@@ -57,6 +58,27 @@ it('LoCoMo: one document per turn, evidence split on every separator the data us
     expect(fixture.cases.map((c) => [Object.keys(c.relevant).length, c.askedAt, c.tags])).toEqual([
         [3, Date.UTC(2023, 5, 9, 0, 5), ['category-1']],
         [2, Date.UTC(2023, 5, 9, 0, 5), ['category-2']],
+    ]);
+});
+
+it('allQuestions keeps abstentions and unlabeled questions, with their documents and dates', () => {
+    const long = fromLongMemEval([row('q1_abs', { answer_session_ids: ['missing'] })], { allQuestions: true });
+    expect(validateRecallFixture(long.fixture)).toEqual([]);
+    expect({ skipped: long.skipped, undated: long.undated }).toEqual({ skipped: 0, undated: 1 });
+    expect(long.fixture.corpus.map((d) => d.id)).toEqual(['q1_abs/s1', 'q1_abs/s2']);
+    expect(long.fixture.cases).toEqual([expect.objectContaining({ id: 'q1_abs', noAnswer: true, relevant: {}, askedAt: Date.UTC(2023, 4, 30, 23, 40) })]);
+
+    const turns = [{ speaker: 'Ann', dia_id: 'D1:1', text: 'Hi' }];
+    const loco = fromLoCoMo([{
+        sample_id: 'c',
+        conversation: { session_1_date_time: '1:56 pm on 8 May, 2023', session_1: turns },
+        qa: [{ question: 'a', answer: 2022, evidence: ['D1:1'], category: 2 }, { question: 'b', category: 4 }],
+    }], { allQuestions: true });
+    expect(validateRecallFixture(loco.fixture)).toEqual([]);
+    expect(loco.skipped).toBe(0);
+    expect(loco.fixture.cases.map((c) => [c.id, c.noAnswer, c.relevant])).toEqual([
+        ['c/q0', undefined, { 'c/D1:1': 1 }],
+        ['c/q1', true, {}],
     ]);
 });
 

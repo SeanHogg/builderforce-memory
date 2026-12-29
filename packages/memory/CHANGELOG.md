@@ -6,6 +6,7 @@
 - New opt-in ranking options: `contentTerms` (ignore function words), `timeAware` (favour the period the query asks about), `entityWeight` (link facts by shared names) and `maxTokens` (recall by token budget).
 - `extractFacts` and `rememberConversation` take durable facts out of a conversation; `reflect` answers a question from memory only. All three use the LLM bridge you pass.
 - `fromLongMemEval` and `fromLoCoMo` in `./eval` turn the public datasets into recall fixtures, and a benchmark system may have an untimed `prepare` step. Run them with `pnpm bench:recall`.
+- `fromLongMemEval` and `fromLoCoMo` take `{ allQuestions: true }`, which keeps the questions with no labeled document, for grading answers. `pnpm bench:answers` does that with the published setups of LongMemEval and Mem0.
 
 ## 2026.10.116
 

@@ -332,10 +332,22 @@ test("the embedded tokenizer wins over a WRONG sibling file", async () => {
 test("local recall ignores function words and favours the period the query names", async () => {
   assert.deepEqual(
     { ...DEFAULT_RECALL_RANKING },
-    { importanceWeight: true, recencyHalfLifeDays: 90, contentTerms: true, timeAware: true, entityWeight: 0 },
+    { importanceWeight: true, recencyHalfLifeDays: 0, contentTerms: true, timeAware: true, entityWeight: 0 },
   );
   const backend = await createLocalMemoryStoreBackend({ dbName: "ranking-defaults", semanticRecall: false });
   await backend.remember({ key: "noise", content: "what is the plan for the day" });
   await backend.remember({ key: "trip-new", content: "team trip" });
   assert.deepEqual((await backend.recall("what is the team trip", 5)).map((h) => h.key), ["trip-new"]);
+});
+
+test("a two-year-old exact match outranks a fresh weak one", async () => {
+  const persistFile = path.join(tmpdir("no-decay"), "memory.json");
+  const now = Date.now(), twoYears = 2 * 365 * 86_400_000;
+  fs.writeFileSync(persistFile, JSON.stringify([
+    { key: "old", content: "The staging database password rotates every Tuesday", timestamp: now - twoYears },
+    { key: "fresh", content: "The production database moved to a new region", timestamp: now },
+  ]));
+  const backend = await createLocalMemoryStoreBackend({ dbName: "no-decay", semanticRecall: false, persistFile });
+  const hits = await backend.recall("when does the staging database password rotate", 5);
+  assert.deepEqual(hits.map((h) => h.key), ["old", "fresh"]);
 });

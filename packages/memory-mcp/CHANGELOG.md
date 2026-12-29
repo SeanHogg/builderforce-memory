@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- **Recall ranks differently by default.** Keyword matching ignores function words ("what", "the"), and a period in the query ("last week", "in March 2024") favours facts written in it. On LoCoMo, recall@5 rose from 0.106 to 0.253; on a LongMemEval sample, from 0.842 to 0.867. A query made only of function words now finds nothing by keyword. To keep the earlier ranking, pass `ranking: { contentTerms: false, timeAware: false }`.
+- **Recall ranks differently by default.** Old facts are no longer ranked down (`recencyHalfLifeDays` is 0, was 90), keyword matching ignores function words ("what", "the"), and a period in the query ("last week", "in March 2024") favours facts written in it. On LoCoMo, recall@5 rose from 0.106 to 0.528; on LongMemEval, from 0.829 to 0.926. A query made only of function words now finds nothing by keyword.
+- **Check this if your facts go stale:** an outdated fact saved under a different key now ranks level with the new one. Overwriting a key still replaces the fact. To bring the decay back, pass `ranking: { recencyHalfLifeDays: 90 }`. For the whole earlier ranking, pass `ranking: { contentTerms: false, timeAware: false, recencyHalfLifeDays: 90 }`.
 - New read-only tool `memory_history`: the past versions of a memory, or what it said at a given time.
 - The local backend keeps the last five versions of each memory, also in `memory.json` (`historyLimit`; 0 keeps none). Overwriting a memory no longer erases its old text from that file: use `memory_forget` to remove a secret. Compaction adds no version.
 - `ranking.entityWeight` links facts by shared names. It is off: it lowered recall on LongMemEval.

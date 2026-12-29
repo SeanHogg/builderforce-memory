@@ -14,6 +14,7 @@ export interface LongMemEvalRow {
     question_id: string;
     question_type: string;
     question: string;
+    answer: string | number;
     question_date: string;
     haystack_dates: string[];
     haystack_session_ids: string[];
@@ -27,12 +28,17 @@ export interface LoCoMoTurn { speaker: string; dia_id: string; text: string; bli
 export interface LoCoMoSample {
     sample_id: string;
     conversation: Record<string, unknown>;
-    qa: Array<{ question: string; evidence?: string[]; category: number }>;
+    qa: Array<{ question: string; answer?: string | number; evidence?: string[]; category: number }>;
+}
+
+export interface ConversationFixtureOptions {
+    /** Keep questions with no labeled document, for grading answers instead of retrieval. */
+    allQuestions?: boolean;
 }
 
 export interface ConversationFixture {
     fixture: RecallBenchmarkFixture;
-    /** Questions left out because nothing in the corpus is labeled as their answer. */
+    /** Questions left out because nothing in the corpus is labeled as their answer; 0 with `allQuestions`. */
     skipped: number;
     /** Dates that could not be read; those documents and questions carry no time. */
     undated: number;
@@ -62,12 +68,14 @@ function loCoMoDate(text: unknown): number | undefined {
 const timeMetadata = (timestamp: number | undefined): Pick<RecallCorpusDoc, 'metadata'> =>
     timestamp === undefined ? {} : { metadata: { timestamp } };
 
-/** Collects a fixture; a question with no labeled document in the corpus is counted, not added. */
+/** Collects a fixture; a question with no labeled document in the corpus is counted, and added only with `allQuestions`. */
 class FixtureBuilder {
     private readonly corpus = new Map<string, RecallCorpusDoc>();
     private readonly cases: RecallBenchmarkCase[] = [];
     private skipped = 0;
     private undated = 0;
+
+    constructor(private readonly options: ConversationFixtureOptions) {}
 
     /** `timestamp`, counting it when the date could not be read. */
     dated(timestamp: number | undefined): number | undefined {
@@ -82,8 +90,17 @@ class FixtureBuilder {
 
     addCase(c: Omit<RecallBenchmarkCase, 'relevant' | 'allowed'>, scope: RecallScopeRef, evidence: readonly string[]): void {
         const known = evidence.filter((id) => this.corpus.has(id));
-        if (known.length === 0) this.skipped++;
-        else this.cases.push({ ...c, allowed: [scope], relevant: Object.fromEntries(known.map((id) => [id, RELEVANT_GRADE])) });
+        const labeled = known.length > 0;
+        if (!labeled && !this.options.allQuestions) {
+            this.skipped++;
+            return;
+        }
+        this.cases.push({
+            ...c,
+            allowed: [scope],
+            relevant: Object.fromEntries(known.map((id) => [id, RELEVANT_GRADE])),
+            ...(labeled ? {} : { noAnswer: true }),
+        });
     }
 
     build(name: string): ConversationFixture {
@@ -93,13 +110,13 @@ class FixtureBuilder {
 }
 
 /** LongMemEval: one document per session, one scope per question. */
-export function fromLongMemEval(rows: readonly LongMemEvalRow[]): ConversationFixture {
-    const builder = new FixtureBuilder();
+export function fromLongMemEval(rows: readonly LongMemEvalRow[], options: ConversationFixtureOptions = {}): ConversationFixture {
+    const builder = new FixtureBuilder(options);
     for (const row of rows) {
         const scope = { kind: 'question', id: row.question_id };
         const docId = (session: string): string => `${row.question_id}/${session}`;
-        const abstains = row.question_id.endsWith(ABSTENTION_SUFFIX);
-        if (!abstains) {
+        const leftOut = !options.allQuestions && row.question_id.endsWith(ABSTENTION_SUFFIX);
+        if (!leftOut) {
             row.haystack_sessions.forEach((turns, i) => {
                 const session = row.haystack_session_ids[i]!;
                 builder.addDoc({
@@ -112,7 +129,7 @@ export function fromLongMemEval(rows: readonly LongMemEvalRow[]): ConversationFi
                 });
             });
         }
-        const askedAt = abstains ? undefined : builder.dated(longMemEvalDate(row.question_date));
+        const askedAt = leftOut ? undefined : builder.dated(longMemEvalDate(row.question_date));
         builder.addCase({
             id: row.question_id,
             query: row.question,
@@ -124,8 +141,8 @@ export function fromLongMemEval(rows: readonly LongMemEvalRow[]): ConversationFi
 }
 
 /** LoCoMo: one document per turn, one scope per conversation. Questions are asked at its last dated session. */
-export function fromLoCoMo(samples: readonly LoCoMoSample[]): ConversationFixture {
-    const builder = new FixtureBuilder();
+export function fromLoCoMo(samples: readonly LoCoMoSample[], options: ConversationFixtureOptions = {}): ConversationFixture {
+    const builder = new FixtureBuilder(options);
     for (const { sample_id, conversation, qa } of samples) {
         const scope = { kind: 'conversation', id: sample_id };
         const docId = (dia: string): string => `${sample_id}/${dia}`;

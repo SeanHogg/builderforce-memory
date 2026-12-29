@@ -56,12 +56,15 @@ your whole memory file into every prompt. That only pays off if recall is
   It writes **through the live store**, which keeps memory and the on-disk snapshot in
   agreement.
 - Recall ranks by hybrid fusion (BM25 ⊕ optional CPU SSM embedding) and then
-  weights by importance (×(0.5+importance)) and a 90-day half-life recency decay.
+  weights by importance (×(0.5+importance)). Old facts are not ranked down;
+  `ranking: { recencyHalfLifeDays: 90 }` halves a fact's score every 90 days.
   Keyword matching ignores function words, and a period in the query ("last week",
   "in March 2024", English only) favours facts written in it.
   `createLocalMemoryStoreBackend({ ranking: false })` turns all of these off, and
-  `ranking: { contentTerms: false, timeAware: false }` restores the earlier ranking.
-  In long histories the decay hides old facts: see the
+  `ranking: { contentTerms: false, timeAware: false, recencyHalfLifeDays: 90 }` restores
+  the ranking of 2026.10.116.
+  Overwrite a fact under its own key when it changes: an outdated copy under another
+  key ranks level with the new one. The defaults come from the
   [measured results](../../docs/memory-comparison.md#measured-results).
 
 Tool descriptions are prescriptive ("call this *before* answering when…") because

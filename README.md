@@ -54,14 +54,16 @@ as local medians, not guarantees: a busy machine can take two to three times as 
 | Heap after GC, same sizes | 6.21 / 7.39 / 8.27 MiB | same |
 | Ten most similar pairs among 10,000 / 40,000 cards | 32 (31–63) / 101 (99–157) ms | `node --expose-gc scripts/bench-similar-pairs.mjs` |
 | 5,000 journaled overwrites, in memory | 5.9 (5.3–6.7) ms | `node scripts/bench-file-transaction.mjs` |
-| Right turn in the top five, 1,981 LoCoMo questions, keywords only | 0.253 (0.106 before) | `pnpm bench:recall --dataset locomo --download --limit 0` |
+| Right turn in the top five, 1,981 LoCoMo questions, keywords only | 0.528 (0.106 up to 2026.10.116) | `pnpm bench:recall --dataset locomo --download --limit 0` |
+| Right session in the top five, 470 LongMemEval questions, keywords only | 0.926 (0.829 up to 2026.10.116) | `pnpm bench:recall --dataset longmemeval --download --limit 0` |
 
 Run `pnpm build` first. Startup is measured with semantic recall disabled; an embedder
 adds time. The pairs benchmark uses synthetic 32-dimensional codes, and the overwrites
 exclude disk I/O. The full results, including durable writes and adaptation cost, are in
 [docs/performance-review.md](docs/performance-review.md#current-results-2026-12-29).
 
-The recall row is a retrieval score, not answer accuracy. How this memory compares with Mem0,
+The recall rows are retrieval scores, not the answer accuracy that Mem0, Zep and Hindsight publish.
+Ours has only a 20-question trial so far; `pnpm bench:answers` measures it with their setups. How this memory compares with Mem0,
 Graphiti, Hindsight, Letta and Cognee, and everything measured on LoCoMo and LongMemEval, is in
 [docs/memory-comparison.md](docs/memory-comparison.md).
 

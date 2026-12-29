@@ -14,9 +14,9 @@
  * rank recall semantically (see ./evermind-embedder.ts).
  *
  * Ranking signals: recall also weights each fused score by the fact's importance
- * (x(0.5+importance), the cloud recall's factor) and a half-life recency decay, matches
- * keywords on content terms, and favours the period the query names. All ON by default
- * here ({@link DEFAULT_RECALL_RANKING}).
+ * (x(0.5+importance), the cloud recall's factor), matches keywords on content terms, and
+ * favours the period the query names. A half-life recency decay is available and OFF by
+ * default ({@link DEFAULT_RECALL_RANKING}).
  *
  * Compaction stubs: a stored body that is an `[absorbed→Evermind …]` stub is
  * resolved to its ARCHIVED original (../persistence/fact-archive.ts) on every read,
@@ -63,11 +63,14 @@ export interface RecallRanking {
 
 /**
  * Recall ranking defaults. The content terms and the time window are on, and the entity
- * arm is off, because of what they did on LongMemEval and LoCoMo: docs/memory-comparison.md.
+ * arm and the recency decay are off, because of what they did on LongMemEval and LoCoMo:
+ * docs/memory-comparison.md. Without the decay, an outdated fact saved under ANOTHER key
+ * ranks level with the new one; overwriting a key still replaces it.
+ * `{ recencyHalfLifeDays: 90 }` restores the decay.
  */
 export const DEFAULT_RECALL_RANKING: Readonly<Required<RecallRanking>> = Object.freeze({
     importanceWeight: true,
-    recencyHalfLifeDays: 90,
+    recencyHalfLifeDays: 0,
     contentTerms: true,
     timeAware: true,
     entityWeight: 0,

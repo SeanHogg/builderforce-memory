@@ -1,32 +1,19 @@
 // Run after pnpm build. Retrieval benchmark over public conversation-memory datasets, through the real MemoryStore.
 // These are retrieval scores. They are not comparable with published figures that grade an LLM's answers.
-import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { compareRecallBaseline, fromLoCoMo, fromLongMemEval, runRecallBenchmark, toRecallBaseline } from '../packages/memory/dist/eval/index.js';
 import { percentile } from '../packages/memory/dist/telemetry/index.js';
-import { MemoryStore } from '../packages/memory/dist/memory/index.js';
-
-const at = path => fileURLToPath(new URL(path, import.meta.url));
-const { IDBFactory } = createRequire(at('../packages/memory/package.json'))('fake-indexeddb');
-
-/** `limit` items spread evenly over the list; 0 keeps them all. */
-const sample = (items, limit) => limit === 0 || limit >= items.length ? items
-    : Array.from({ length: limit }, (_, i) => items[Math.floor(i * items.length / limit)]);
+import { BASELINES_DIR, datasetFile, groupByScope, openStore, sample } from './bench-data.mjs';
+import { createEndpointEmbedder } from './bench-embedder.mjs';
 
 const DATASETS = {
     longmemeval: {
-        url: 'https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/main/longmemeval_s_cleaned.json',
         // Sampled before conversion: every question brings its own haystack, so the whole set is large.
         load: (rows, limit) => fromLongMemEval(sample(rows, limit)),
     },
     locomo: {
-        url: 'https://raw.githubusercontent.com/snap-research/locomo/main/data/locomo10.json',
         load: (samples, limit) => {
             const { fixture, ...counts } = fromLoCoMo(samples);
             return { fixture: { ...fixture, cases: sample(fixture.cases, limit) }, ...counts };
@@ -48,14 +35,21 @@ const RANKINGS = {
     '+time +terms': { ...CURRENT, ...TIME, ...TERMS },
     all: { ...CURRENT, ...ENTITY, ...TIME, ...TERMS },
 };
-// Shown, never judged: what the recency decay costs. A matched period also switches the decay off,
+// What the recency decay costs, and the same signals judged without it. A matched period also switches the decay off,
 // so part of what +time gains over `current` is the missing decay, not the period itself.
 const NO_DECAY = { recencyHalfLifeDays: 0 };
+const BASE = 'current';
+const BASE_NO_DECAY = 'current, no decay';
 const REFERENCES = {
-    'current, no decay': { ...CURRENT, ...NO_DECAY },
+    [BASE_NO_DECAY]: { ...CURRENT, ...NO_DECAY },
     '+time, no decay': { ...RANKINGS['+time'], ...NO_DECAY },
+    '+terms, no decay': { ...RANKINGS['+content-terms'], ...NO_DECAY },
+    '+time +terms, no decay': { ...RANKINGS['+time +terms'], ...NO_DECAY },
     'all, no decay': { ...RANKINGS.all, ...NO_DECAY },
 };
+
+/** The rankings also measured with embeddings: the MCP default, and the same without its two signals. */
+const EMBEDDED = [BASE_NO_DECAY, '+time +terms, no decay'];
 
 /** The rule a signal must pass to be on by default (docs/memory-comparison.md). */
 const MAX_DROP = 0.005;
@@ -75,39 +69,20 @@ function options() {
         ({ values } = parseArgs({ options: {
             dataset: { type: 'string' }, file: { type: 'string' }, download: { type: 'boolean' },
             limit: { type: 'string', default: '100' }, k: { type: 'string', default: '5' },
+            'embed-model': { type: 'string' }, 'embed-url': { type: 'string', default: 'http://localhost:11434/v1' },
+            'embed-max-chars': { type: 'string', default: '6000' },
             'write-baseline': { type: 'boolean' }, check: { type: 'boolean' },
         } }));
     } catch (error) {
         fail(error.message);
     }
-    const limit = Number(values.limit), k = Number(values.k);
+    const limit = Number(values.limit), k = Number(values.k), embedMaxChars = Number(values['embed-max-chars']);
     if (!Object.hasOwn(DATASETS, values.dataset ?? '')) fail(`--dataset must be one of: ${Object.keys(DATASETS).join(', ')}`);
     if (!Number.isInteger(limit) || limit < 0) fail('--limit must be a whole number, 0 for all');
     if (!Number.isInteger(k) || k < 1) fail('--k must be a positive whole number');
-    return { ...values, limit, k };
+    if (!Number.isInteger(embedMaxChars) || embedMaxChars < 1) fail('--embed-max-chars must be a positive whole number');
+    return { ...values, limit, k, embedMaxChars };
 }
-
-async function download(url, file) {
-    const response = await fetch(url);
-    if (!response.ok) fail(`Download failed: HTTP ${response.status} from ${url}`);
-    const hash = createHash('sha256');
-    await pipeline(
-        Readable.fromWeb(response.body),
-        new Transform({ transform(chunk, _, done) { hash.update(chunk); done(null, chunk); } }),
-        createWriteStream(`${file}.tmp`),
-    );
-    renameSync(`${file}.tmp`, file);
-    console.log(`Downloaded ${url}\nsha256 ${hash.digest('hex')}`);
-}
-
-async function openStore(docs) {
-    const store = new MemoryStore({ idbFactory: new IDBFactory() });
-    await store.importAll(docs.map(({ id, text, metadata }, i) => (
-        { key: id, content: text, timestamp: metadata?.timestamp ?? 0, seq: i + 1 })), 'overwrite');
-    return store;
-}
-
-const groupByScope = fixture => Map.groupBy(fixture.corpus, doc => doc.scope.id);
 
 /** A system that ranks through a store holding only the case's scope, as a real host would. */
 function storeSystem(name, ranking, fixture, k, runtime) {
@@ -115,28 +90,38 @@ function storeSystem(name, ranking, fixture, k, runtime) {
     let store, loaded;
     return {
         name,
-        versions: { ranker: name, embedder: runtime ? 'BUILDERFORCE_MEMORY_MODEL' : 'none' },
+        versions: { ranker: name, embedder: runtime ? runtime.fingerprint ?? 'BUILDERFORCE_MEMORY_MODEL' : 'none' },
         async prepare(c) {
             const scope = c.allowed[0].id;
+            await runtime?.warm?.([c.query, ...docsByScope.get(scope).map(doc => doc.text)]);
             if (scope === loaded) return;
             store?.close();
             store = await openStore(docsByScope.get(scope));
             loaded = scope;
         },
         async run(c) {
-            const { hits } = await store.recallRanked(c.query, k, runtime, { ...ranking, now: c.askedAt });
+            const { hits, method } = await store.recallRanked(c.query, k, runtime, { ...ranking, now: c.askedAt });
+            // The store falls back to keywords when an embedding fails, which would mislabel the score.
+            if (runtime && method !== 'embedding') throw new Error(`${name}: ranked by ${method}, not by embeddings`);
             return hits.map(({ entry, score }) => ({ id: entry.key, score }));
         },
     };
 }
 
-async function systemsFor(fixture, k) {
-    const systems = Object.entries({ ...RANKINGS, ...REFERENCES }).map(([name, ranking]) => storeSystem(name, ranking, fixture, k));
-    if (!process.env.BUILDERFORCE_MEMORY_MODEL) return systems;
+/** The model in BUILDERFORCE_MEMORY_MODEL, or the endpoint's --embed-model; undefined with neither. */
+async function embedderFor({ 'embed-model': model, 'embed-url': baseUrl, embedMaxChars }) {
+    if (model) return createEndpointEmbedder({ baseUrl, model, maxChars: embedMaxChars });
+    if (!process.env.BUILDERFORCE_MEMORY_MODEL) return undefined;
     const { createRecallEmbedder } = await import('../packages/memory-mcp/dist/embedding/index.js');
-    const runtime = await createRecallEmbedder({ memoryFile: '' });
-    if (!runtime) fail('BUILDERFORCE_MEMORY_MODEL is set, but the model did not load');
-    return [...systems, ...['current', 'all'].map(name => storeSystem(`${name} (embedding)`, RANKINGS[name], fixture, k, runtime))];
+    return await createRecallEmbedder({ memoryFile: '' }) ?? fail('BUILDERFORCE_MEMORY_MODEL is set, but the model did not load');
+}
+
+async function systemsFor(fixture, opts) {
+    const rankings = { ...RANKINGS, ...REFERENCES };
+    const systems = Object.entries(rankings).map(([name, ranking]) => storeSystem(name, ranking, fixture, opts.k));
+    const runtime = await embedderFor(opts);
+    if (!runtime) return systems;
+    return [...systems, ...EMBEDDED.map(name => storeSystem(`${name} (embedding)`, rankings[name], fixture, opts.k, runtime))];
 }
 
 /**
@@ -181,13 +166,13 @@ function print(report, fixture, latency) {
     })));
 }
 
-/** Each signal against `current` on this dataset. A gain is needed on one dataset only; the other two on both. */
-function verdicts({ systems }, latency) {
-    const base = systems.current;
-    return Object.fromEntries(Object.keys(RANKINGS).filter(name => name !== 'current').map(name => {
+/** Each candidate against `baseName` on this dataset. A gain is needed on one dataset only; the other two on both. */
+function verdicts({ systems }, latency, baseName, candidates) {
+    const base = systems[baseName];
+    return Object.fromEntries(candidates.filter(name => name !== baseName).map(name => {
         const m = systems[name];
         const deltas = [m.recallAtK - base.recallAtK, m.ndcgAtK - base.ndcgAtK];
-        const ratio = latency[name].p95 / latency.current.p95;
+        const ratio = latency[name].p95 / latency[baseName].p95;
         return [name, {
             'no drop': deltas.every(d => d >= -MAX_DROP), gain: deltas.some(d => d >= MIN_GAIN),
             'latency ratio': +ratio.toFixed(2), 'latency ok': ratio <= MAX_LATENCY_RATIO,
@@ -196,34 +181,29 @@ function verdicts({ systems }, latency) {
 }
 
 const opts = options();
-const { url, load } = DATASETS[opts.dataset];
-const file = opts.file ?? join(at('../.bench-data/'), `${opts.dataset}.json`);
-if (opts.download && !opts.file && !existsSync(file)) {
-    mkdirSync(at('../.bench-data/'), { recursive: true });
-    await download(url, file);
-}
-if (!existsSync(file)) fail(`${file} not found. Pass --download, or --file with a local copy.`);
-
-const { fixture, skipped, undated } = load(JSON.parse(readFileSync(file, 'utf8')), opts.limit);
+const file = await datasetFile(opts.dataset, opts).catch(error => fail(error.message));
+const { fixture, skipped, undated } = DATASETS[opts.dataset].load(JSON.parse(readFileSync(file, 'utf8')), opts.limit);
 console.log({ dataset: opts.dataset, questions: fixture.cases.length, documents: fixture.corpus.length, skipped, undated });
-const report = await runRecallBenchmark(fixture, await systemsFor(fixture, opts.k), { k: opts.k });
+const report = await runRecallBenchmark(fixture, await systemsFor(fixture, opts), { k: opts.k });
 const latency = await measureLatency(fixture, { ...RANKINGS, ...REFERENCES }, opts.k);
 print(report, fixture, latency);
-console.log('Default-on rule, against current');
-console.table(verdicts(report, latency));
+for (const [base, rankings] of [[BASE, RANKINGS], [BASE_NO_DECAY, REFERENCES]]) {
+    console.log(`Default-on rule, against ${base}`);
+    console.table(verdicts(report, latency, base, Object.keys(rankings)));
+}
 if (!report.passed) {
     console.error(report.failures.join('\n'));
     process.exitCode = 1;
 }
 
-const baselineFile = at(`./baselines/recall-${opts.dataset}.json`);
+const baselineFile = join(BASELINES_DIR, `recall-${opts.dataset}.json`);
 if (opts.check) {
     if (!existsSync(baselineFile)) fail(`No baseline at ${baselineFile}. Create it with --write-baseline.`);
     const verdict = compareRecallBaseline(report, JSON.parse(readFileSync(baselineFile, 'utf8')));
     console.log('Baseline check', verdict);
     if (!verdict.passed) process.exitCode = 1;
 } else if (opts['write-baseline'] && report.passed) {
-    mkdirSync(at('./baselines/'), { recursive: true });
+    mkdirSync(BASELINES_DIR, { recursive: true });
     writeFileSync(baselineFile, `${JSON.stringify(toRecallBaseline(report), null, 2)}\n`);
     console.log(`Wrote ${baselineFile}`);
 }
