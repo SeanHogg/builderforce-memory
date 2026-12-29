@@ -65,7 +65,7 @@ your whole memory file into every prompt. That only pays off if recall is
   the ranking of 2026.10.116.
   Overwrite a fact under its own key when it changes: an outdated copy under another
   key ranks level with the new one. The defaults come from the
-  [measured results](../../docs/memory-comparison.md#measured-results).
+  [measured results](../../docs/memory-benchmarks.md#measured-results).
 
 Tool descriptions are prescriptive ("call this *before* answering when…") because
 recent Claude models reach for tools more conservatively; the trigger condition in

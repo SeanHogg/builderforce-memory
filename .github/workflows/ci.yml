@@ -41,7 +41,7 @@ jobs:
           # Every publishable package carries the root LICENSE, word for word.
           # The benchmark scripts' tests run here too: they need only the build.
           - name: License files
-            run: node scripts/check-license-files.mjs && node --test scripts/check-license-files.test.mjs scripts/bench-answers.test.mjs scripts/bench-embedder.test.mjs
+            run: node scripts/check-license-files.mjs && node --test scripts/check-license-files.test.mjs scripts/bench-answers.test.mjs scripts/bench-coverage.test.mjs scripts/bench-embedder.test.mjs
     steps:
       - uses: actions/checkout@v7
 

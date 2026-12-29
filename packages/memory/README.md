@@ -530,7 +530,7 @@ that was already overwritten.
 | `asOf` | Ranks the facts as they were at a time |
 | `maxTokens` | Keeps the hits that fit a token budget. The top hit is always returned |
 
-Measured effects are in the [memory comparison](../../docs/memory-comparison.md#measured-results).
+Measured effects are in the [memory benchmarks](../../docs/memory-benchmarks.md#measured-results).
 
 ### Facts from a conversation, and answers from memory
 

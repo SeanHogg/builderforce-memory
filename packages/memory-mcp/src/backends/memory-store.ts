@@ -64,7 +64,7 @@ export interface RecallRanking {
 /**
  * Recall ranking defaults. The content terms and the time window are on, and the entity
  * arm and the recency decay are off, because of what they did on LongMemEval and LoCoMo:
- * docs/memory-comparison.md. Without the decay, an outdated fact saved under ANOTHER key
+ * docs/memory-benchmarks.md. Without the decay, an outdated fact saved under ANOTHER key
  * ranks level with the new one; overwriting a key still replaces it.
  * `{ recencyHalfLifeDays: 90 }` restores the decay.
  */

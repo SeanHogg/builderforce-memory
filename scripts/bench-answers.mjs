@@ -1,6 +1,6 @@
 // Run after pnpm build. Answer accuracy on public conversation-memory datasets: recall through the real
 // MemoryStore, an answer from a model, and a verdict from a judge model. Compare a score only with one
-// measured by the same protocol and models (docs/memory-comparison.md).
+// measured by the same protocol and models (docs/memory-benchmarks.md).
 //
 // Credentials come from the environment only: OPENAI_API_KEY, and BENCH_BASE_URL for another endpoint.
 import { createHash } from 'node:crypto';

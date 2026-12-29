@@ -63,9 +63,8 @@ exclude disk I/O. The full results, including durable writes and adaptation cost
 [docs/performance-review.md](docs/performance-review.md#current-results-2026-12-29).
 
 The recall rows are retrieval scores, not the answer accuracy that Mem0, Zep and Hindsight publish.
-Ours has only a 20-question trial so far; `pnpm bench:answers` measures it with their setups. How this memory compares with Mem0,
-Graphiti, Hindsight, Letta and Cognee, and everything measured on LoCoMo and LongMemEval, is in
-[docs/memory-comparison.md](docs/memory-comparison.md).
+[How it compares](docs/memory-comparison.md) with those three, agentmemory, Graphiti, Letta and Cognee has the
+same-test scores and helps you pick one. The method is in [memory benchmarks](docs/memory-benchmarks.md).
 
 Model quality and token savings in live use have no published result yet.
 

@@ -28,6 +28,7 @@
     "bench:startup": "node scripts/bench-startup.mjs",
     "bench:recall": "node scripts/bench-recall.mjs",
     "bench:answers": "node scripts/bench-answers.mjs",
+    "bench:coverage": "node scripts/bench-coverage.mjs",
     "performance:check": "node scripts/performance-findings.mjs --runtime-only",
     "lint": "pnpm -r lint",
     "clean": "pnpm -r exec rimraf dist",

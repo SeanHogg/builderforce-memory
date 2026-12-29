@@ -51,7 +51,7 @@ const REFERENCES = {
 /** The rankings also measured with embeddings: the MCP default, and the same without its two signals. */
 const EMBEDDED = [BASE_NO_DECAY, '+time +terms, no decay'];
 
-/** The rule a signal must pass to be on by default (docs/memory-comparison.md). */
+/** The rule a signal must pass to be on by default (docs/memory-benchmarks.md). */
 const MAX_DROP = 0.005;
 const MIN_GAIN = 0.01;
 const MAX_LATENCY_RATIO = 1.5;
