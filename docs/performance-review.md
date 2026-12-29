@@ -45,6 +45,48 @@ These are local Windows medians before and after the final pass. Wall times vary
 
 The empty-store measurement rose by 14 ms. The largest gain came from replaying a snapshot into an empty store in one transaction when it fits the cap. Oversized snapshots still use the per-entry eviction policy.
 
+## Current results (2026-12-29)
+
+Measured on an Intel Core Ultra 7 165H (22 threads, 32 GB), Windows 11 (10.0.26200), Node 26.13.1, with `memory` and `memory-mcp` 2026.10.116 and `memory-engine` 2026.10.69. The five benchmarks ran in turn, five times over. Each figure is the median of the five passes, with the lowest and highest in brackets. An earlier set of five passes the same day, taken while endpoint security and an installer were using the CPU, gave timings about two to three times higher and is not used here, apart from the durable-write failure noted below. Do not compare these timings with the before/after tables on this page, which come from other sessions.
+
+**MCP backend startup**, semantic recall disabled. Each pass is itself the median of five fresh processes.
+
+| Synthetic facts | Ready | First lookup | Heap after GC | RSS |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 53 ms (52–55) | 2.9 ms (2.8–2.9) | 6.21 MiB | 60.9 MiB (59.9–62.8) |
+| 500 | 78 ms (75–86) | 0.5 ms (0.5–0.6) | 7.39 MiB | 66.0 MiB (65.5–68.0) |
+| 1,000 | 101 ms (88–113) | 0.6 ms (0.5–0.9) | 8.27 MiB | 70.6 MiB (70.1–72.7) |
+
+Startup rises by roughly 25 ms for each 500 facts. The lookup with 0 facts is a miss.
+
+**Ten most similar pairs**, synthetic 32-dimensional codes. Each pass is the median of five runs.
+
+| Mode | Cards | Time | Extra heap and buffers |
+| --- | ---: | ---: | ---: |
+| exact | 700 | 13 ms (13–27) | 2.00 MiB (1.97–2.07) |
+| exact | 10,000 | 32 ms (31–63) | 6.76 MiB (6.35–6.81) |
+| exact | 40,000 | 101 ms (99–157) | 18.87 MiB (18.36–19.26) |
+| graph | 10,000 | 34 ms (33–38) | 5.81 MiB (5.74–6.03) |
+
+**File transaction**, in memory with no disk I/O. Each pass is the median of three documents.
+
+| Operation | Time |
+| --- | ---: |
+| 5,000 journaled overwrites | 5.9 ms (5.3–6.7) |
+| Acknowledging them in reverse order | 2.4 ms (2.2–3.4) |
+
+**Durable writes**, 40 writes from two adapters contending for one file. The median is 750 ms (719–859), one run per pass. The READMEs leave this figure out, because one pass failed in the earlier set taken under load. That pass stopped with `EPERM` while opening `facts.json.lock`. Creating the lock retries on that Windows error, but reading the current holder in `fileLock.ts` does not.
+
+**Adaptation cost**, one epoch, no skipping, four adaptations per row. The model has `dModel` 32, 2 layers, hidden size 48 and 42,336 parameters.
+
+| Window (tokens) | Positions | Per adaptation | Per 1,000 positions |
+| ---: | ---: | ---: | ---: |
+| 32 | 2,304 | 41 ms (41–43) | 72 ms (71–74) |
+| 64 | 2,312 | 38 ms (37–38) | 65 ms (65–66) |
+| 128 | 2,312 | 36 ms (35–38) | 62 ms (61–66) |
+
+These rows come from `node packages/memory-engine/scripts/bench-adaptation.mjs --windows=32,64,128 --epochs=1 --skips=0`. `pnpm --filter @seanhogg/builderforce-memory-engine bench:adapt` runs the full default grid.
+
 ## Exact similarity search
 
 For large indexes, the search records each node's position in each completed blocking table. Positions include padding between buckets so a distance check identifies pairs already scored. This replaces a set with one entry per candidate pair.

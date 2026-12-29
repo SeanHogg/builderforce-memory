@@ -2,31 +2,73 @@
 
 > Part of [Builderforce open source](https://builderforce.ai/open-source): the MIT projects Builderforce.ai is built on.
 
-A framework for giving **any AI agent** persistent, browser-trainable SSM memory. It is provider-neutral — swappable LLM bridges (Anthropic / OpenAI / Fetch), an inference router, online distillation, and a persistent memory store — so any agent or app can depend on it, not just BuilderForce.
+Memory and knowledge for **any AI agent**, with the model that can serve it. It runs in the browser, in Node and in a Worker, and is not tied to BuilderForce or to one LLM provider. It includes:
+
+- **Agent memory**: a persistent fact store with hybrid recall, plus Write-Through Cognition, which replaces stale beliefs instead of piling them up.
+- **A directory knowledge graph**: reviews a folder into linked facts that go stale when their source changes.
+- **Enterprise RAG**: ingestion, vector-store adapters and tenant-scoped retrieval with citations.
+- **Agent orchestration, telemetry and evaluation**: resumable agent graphs, cost and latency tracing, and a launch gate.
+- **An on-device model engine**: WebGPU Mamba models and the CPU Evermind language model, with training, import and export.
+- **An MCP server** with a one-command installer for Claude Code, Cursor, VS Code and other MCP hosts.
+
+To give your coding agent memory now, run `npx -y -p @seanhogg/builderforce-memory-mcp builderforce-memory-install`.
 
 ## Where this fits
 Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([definitions](https://github.com/SeanHogg/Builderforce.ai/blob/main/docs/specs/README.md)). This repo is **Evermind**, the state and knowledge layer under **every stage**: agents remember and recall instead of re-reading, and what one stage learns is available to the next.
 
 **[BuilderForce.ai](https://builderforce.ai) is the flagship deployment**, not the boundary: it trains a custom SSM in the browser, exports a model, and pushes it to an agent runtime where it runs as **Evermind — the model itself**, not just memory bolted onto someone else's LLM. Evermind is the whole brain: its own shared-expert generator (the *cortex* that does reasoning and language), a write-through knowledge memory (the *hippocampus*), and a trainable affective layer (the *limbic* system). A request can be served by Evermind directly — `evermind/<ref>` traffic is generated on-device, not forwarded to Claude/GPT — and external frontier models stay an *optional* routing choice rather than a hard dependency. The same framework is reusable by other agents off the shelf.
 
-This monorepo consolidates two packages that previously lived in separate repos (`mambacode.js` and `ssmjs`) whose names described the *technique* rather than the *role*. They are renamed and unified here so that "what they do" is legible: they are Agent Memory.
-
 ## Packages
 
-| Package | Layer | Was | Responsibility |
-|---|---|---|---|
-| [`@seanhogg/builderforce-memory-engine`](packages/memory-engine) | **Engine** | `@seanhogg/mambacode.js` | WGSL/WebGPU Mamba SSM kernels, model blocks (Mamba1/2/3 + attention), autograd, trainer, BPE tokenizer, quantization. Zero runtime deps. |
-| [`@seanhogg/builderforce-memory`](packages/memory) | **Runtime** | `@seanhogg/ssmjs` | SSM execution, Transformer orchestration (Anthropic/OpenAI/Fetch bridges), online distillation, inference router, sessions, the persistent `MemoryStore`, and **Write-Through Cognition** (`EvermindCognition`). Depends on `memory-engine`. |
+| Package | Layer | Responsibility |
+|---|---|---|
+| [`@seanhogg/builderforce-memory-engine`](packages/memory-engine) | **Engine** | WebGPU Mamba-1/2/3 and hybrid models, the CPU `EvermindLM`, LoRA / QLoRA training, model import and export (safetensors, ONNX, GGUF), image and video codecs, the limbic model, the ML task catalog, and experience (Train Once). Zero runtime dependencies. |
+| [`@seanhogg/builderforce-memory`](packages/memory) | **Runtime** | `MemoryStore`, **Write-Through Cognition** (`EvermindCognition`), the directory knowledge graph, workspace memory and code maps, LLM bridges, routing, distillation and sessions, and the enterprise layers: ingestion, vector stores, RAG, orchestration, telemetry and evaluation. Uses `memory-engine` as a peer dependency. |
+| [`@seanhogg/builderforce-memory-mcp`](packages/memory-mcp) | **MCP server** | stdio and HTTP MCP servers and the `builderforce-memory-install` CLI (MCP host configs, Claude Code hooks), built on the runtime. |
 
-The two-package split is deliberate: the engine is zero-dep and WebGPU-pure and can be consumed standalone; the runtime pulls in LLM-vendor bridges. Flattening them would force engine-only consumers to drag in vendor code and vice versa. They release in lockstep from one pipeline, which kills the publish-drift bug class that the separate-repo setup suffered (bumping one version without publishing + regenerating the consumer lockfile).
+The engine/runtime split is deliberate: the engine is zero-dep and WebGPU-pure and can be consumed standalone; the runtime pulls in LLM-vendor bridges. Flattening them would force engine-only consumers to drag in vendor code and vice versa. The runtime and the MCP server release in lockstep from one pipeline; the engine is versioned on its own (currently `2026.10.69`). One pipeline kills the publish-drift bug class that the separate-repo setup suffered (bumping one version without publishing + regenerating the consumer lockfile).
+
+## Choose a package
+
+| You want to | Use | Start here |
+|---|---|---|
+| Give Claude Code, Cursor, VS Code or another MCP host a memory | `@seanhogg/builderforce-memory-mcp` | [MCP README](packages/memory-mcp/README.md) |
+| Store and recall facts in your own app or agent | `@seanhogg/builderforce-memory` | [Memory system](packages/memory/README.md#memory-system) |
+| Review a folder into a knowledge graph | `@seanhogg/builderforce-memory/knowledge` | [Knowledge graph](packages/memory/README.md#knowledge-graph-seanhoggbuilderforce-memoryknowledge) |
+| Build RAG over company data | `…/ingest`, `…/vectorstore`, `…/rag` | [Enterprise architecture](#enterprise-architecture) |
+| Coordinate, trace and evaluate agents | `…/orchestration`, `…/telemetry`, `…/eval` | [Enterprise architecture](#enterprise-architecture) |
+| Cut LLM spend | `@seanhogg/builderforce-memory` | [Cutting token cost](#cutting-token-cost) |
+| Train, import, export or run a model on the device | `@seanhogg/builderforce-memory-engine` | [Engine README](packages/memory-engine/README.md) |
+
+Every subpath of the runtime is listed in its [entry points table](packages/memory/README.md#entry-points).
+
+## Performance
+
+Measured 2026-12-29 on an Intel Core Ultra 7 165H, Windows 11, Node 26.13.1. Each
+figure is the median of five passes, with the range in brackets. Read the timings
+as local medians, not guarantees: a busy machine can take two to three times as long.
+
+| Measure | Result | Reproduce |
+|---|---|---|
+| MCP backend ready with 0 / 500 / 1,000 facts | 53 (52–55) / 78 (75–86) / 101 (88–113) ms | `pnpm bench:startup` |
+| Heap after GC, same sizes | 6.21 / 7.39 / 8.27 MiB | same |
+| Ten most similar pairs among 10,000 / 40,000 cards | 32 (31–63) / 101 (99–157) ms | `node --expose-gc scripts/bench-similar-pairs.mjs` |
+| 5,000 journaled overwrites, in memory | 5.9 (5.3–6.7) ms | `node scripts/bench-file-transaction.mjs` |
+
+Run `pnpm build` first. Startup is measured with semantic recall disabled; an embedder
+adds time. The pairs benchmark uses synthetic 32-dimensional codes, and the overwrites
+exclude disk I/O. The full results, including durable writes and adaptation cost, are in
+[docs/performance-review.md](docs/performance-review.md#current-results-2026-12-29).
+
+Model quality and token savings in live use have no published result yet.
 
 ## Cutting token cost
 
-Agent Memory ships three layers that reduce LLM spend, in increasing power. All are **portable** — the same code runs in the browser (WebGPU SSM) and in Node (the agent's `@webgpu/node` SSM) because the embedder and storage are injected, never hard-wired.
+Agent Memory ships three layers that reduce LLM spend, in increasing power. All are **portable** — the same code runs in the browser (WebGPU SSM) and in Node (through the `webgpu` package) because the embedder and storage are injected, never hard-wired.
 
 | Layer | What it does | Saves |
 |---|---|---|
-| **Prompt caching** ([`AnthropicBridge`](packages/memory/src/bridges/AnthropicBridge.ts) `cacheSystem`) | Marks the stable system prompt as an Anthropic `cache_control` block | ~90% on the cached **input** prefix (cost, not count) |
+| **Prompt caching** ([`AnthropicBridge`](packages/memory/src/bridges/AnthropicBridge.ts) `cacheSystem`) | Marks the stable system prompt as an Anthropic `cache_control` block | The provider's cached-input discount, ~90% on the cached prefix (cost, not count). Not measured in this repo |
 | **Exact-match cache** ([`CachingBridge`](packages/memory/src/bridges/CachingBridge.ts) + [`ResponseCache`](packages/memory/src/bridges/ResponseCache.ts)) | Reuses byte-identical completions | Eliminates duplicate calls (retries, identical fan-out) |
 | **Semantic cache** ([`SemanticCache`](packages/memory/src/cache/SemanticCache.ts) + [`SemanticCachingBridge`](packages/memory/src/bridges/SemanticCachingBridge.ts)) | Reuses a prior answer when the new prompt is within a cosine **threshold** of one already answered — catches paraphrases | Avoids frontier calls entirely on semantically-repeated prompts |
 
@@ -259,6 +301,10 @@ pnpm install          # links workspace packages; memory-engine auto-builds via 
 pnpm build            # builds memory-engine, then memory (order matters — runtime needs core's .d.ts)
 pnpm test             # full suite across engine (jest) + runtime (jest, incl. cognition) + mcp (node:test)
 pnpm bench:startup    # after pnpm build, measure local MCP backend startup with synthetic facts
+node --expose-gc scripts/bench-similar-pairs.mjs   # ten most similar pairs in a synthetic index
+node scripts/bench-file-transaction.mjs            # 5,000 journaled overwrites, no disk I/O
+node scripts/bench-node-storage.mjs                # 40 durable writes from two adapters, then recovery
+pnpm --filter @seanhogg/builderforce-memory-engine bench:adapt   # cost of one learning step
 pnpm performance:check ../Builderforce.ai # after pnpm build, use shared Agent Tools on Node 24+
 pnpm lint
 ```
@@ -267,14 +313,21 @@ pnpm lint
 
 ## Release
 
-All three packages (`memory-engine`, `memory`, `memory-mcp`) version in lockstep (`YYYY.M.D[-beta.N]`).
+`memory` and `memory-mcp` version in lockstep (`YYYY.M.D[-beta.N]`); `memory-engine` is versioned on its own and bumped only when the engine changes.
 
-1. Bump `version` in every `packages/*/package.json` (and root) to the same value, plus the `@seanhogg/builderforce-memory` range in `memory-mcp`'s `peerDependencies`.
+1. Bump `version` in `packages/memory/package.json` and `packages/memory-mcp/package.json` (and root) to the same value (and in `packages/memory-engine/package.json` when the engine changed). The `@seanhogg/builderforce-memory` range in `memory-mcp`'s `dependencies` is `workspace:^`, so pnpm rewrites it at publish.
 2. `pnpm release:check` (build + test).
 3. Commit, then `git tag vYYYY.M.D`.
 4. Push the tag — `.github/workflows/release.yml` runs `pnpm -r publish`, which publishes `memory-engine`, `memory`, and `memory-mcp` to npm with provenance (dependency order is resolved automatically; `workspace:` specifiers are rewritten to real ranges at pack time).
 
 ## Migration / redirect plan for the old packages
+
+This monorepo consolidates two packages that previously lived in separate repos (`mambacode.js` and `ssmjs`) whose names described the *technique* rather than the *role*. They are renamed and unified here so that "what they do" is legible: they are Agent Memory.
+
+| Old package | New package |
+|---|---|
+| `@seanhogg/mambacode.js` | `@seanhogg/builderforce-memory-engine` |
+| `@seanhogg/ssmjs` | `@seanhogg/builderforce-memory` |
 
 The old packages (`@seanhogg/mambacode.js`, `@seanhogg/ssmjs`) are superseded. To migrate consumers cleanly:
 
@@ -292,27 +345,20 @@ The old packages (`@seanhogg/mambacode.js`, `@seanhogg/ssmjs`) are superseded. T
 
 ## Consolidated Gap Register
 
-Roadmap items identified during the consolidation but intentionally not closed in this pass:
+Open items. Finished ones are in [docs/history.md](docs/history.md).
 
-- **[DONE 2026-06-18] Published under `@seanhogg/builderforce-memory*`; old names deprecated; mistakes cleaned up.** Final published names: `@seanhogg/builderforce-memory-engine` / `@seanhogg/builderforce-memory` / `@seanhogg/builderforce-memory-mcp` at `2026.6.19` (the `@builderforce` org doesn't exist on npm, so the scope is `@seanhogg` but the `builderforce-` name prefix is kept). Earlier wrong-name publishes are gone: `@builderforce/*` never landed (404), and the mistaken `@seanhogg/memory{,-engine,-mcp}@2026.6.18` were unpublished. Superseded legacy packages deprecated on npm via the `deprecate-old-packages.yml` workflow: `@seanhogg/ssmjs` → `@seanhogg/builderforce-memory`, `@seanhogg/mambakit` → `@seanhogg/builderforce-memory` (`@seanhogg/mambacode.js` was never on npm — engine was git-only).
-- **[DONE 2026-06-18] BuilderForce.ai consumers repointed to the published packages.** frontend now depends on `@seanhogg/builderforce-memory-engine` (the `mambacode.js` git dep + `global.d.ts` shim removed; `tsc` clean, tests green); agent-runtime's SSM service imports `@seanhogg/builderforce-memory`. Open: agent-runtime can't add the `optionalDependencies` entry until `2026.6.19` is >48h old (its `pnpm.minimumReleaseAge: 2880` guard); add it after 2026-06-20, plus wire the frontend browser `SemanticCache` (needs the runtime dep + WebGPU bundle verify).
-- **[DONE 2026-06-18] Multi-host installer — memory now extends to any MCP-capable agent, not just Claude.** New `builderforce-memory-install` bin + `src/install/` module (host registry + shared launch spec) register the stdio server into Claude Code, Claude Desktop, Cursor, Windsurf, VS Code, Cline, Gemini CLI, and Codex CLI, idempotently with `.bak` backups, all pointing at one shared `~/.builderforce-memory/memory.json` store. Auto-detects installed hosts (`--host=auto`), or `--host=all|<ids>`. 7 unit tests over an in-memory fs (`tests/install.test.mjs`). `buildServerSpec`/`installMemoryServer` exported for reuse.
-- **builderforce.ai's own agents — memory wiring status.** (1) **On-prem agent hosts** run on a machine with an MCP host → covered by the multi-host installer above. (2) **[DONE 2026-06-18] Cloud Node/container agents** now load memory in-process via `ssm-memory-service.ts` — `@seanhogg/builderforce-memory`(+`-engine`) added to agent-runtime `optionalDependencies`; the 48h `minimumReleaseAge` cooldown was bypassed for first-party packages only via `minimumReleaseAgeExclude` (third-party guard intact). Verified: recall/remember loads in the agent-runtime env; `server-startup` boots `initSsmMemoryService`, the orchestrator injects `recallSimilar` into task prompts, and `KnowledgeLoopService` remembers/learns per run. (3) **[Node DONE 2026-06-18] Active recall/remember TOOLS** — instead of the MCP-into-custom-loop path, the `memory` capability in `@builderforce/agent-tools` was completed with `memory_recall`/`memory_remember` tool definitions, backed on-prem by the SSM service; on-prem + cloud-container (Node) agents now actively recall/remember mid-run. The server-side `getCachedOrGenerate` semantic cache was also wired into the cortex call. (4) **[DONE 2026-06-18] Cloud Worker/DO (V2 durable) active memory** — backed by Postgres `agent_memory` (migration 0200, tenant-scoped key→fact, lexical ILIKE recall, read-through cached) wired into the api's `buildCloudProvider` + `'memory'` in `CLOUD_SURFACE_CAPS`; graceful-degrades pre-migration, activates on deploy. (5) **[DONE 2026-06-20] Web (browser) `SemanticCache` (L1)** — `frontend/src/lib/semantic-cache.ts` fronts the cloud-inference path with a read-through cache backed by an on-device WebGPU SSM embedder (`SSM.create`→`runtime.embed`), dynamic-imported and gracefully `null` without WebGPU/assets. tsc + 4 vitest cases green; browser smoke + L2 endpoint wiring are the residuals. Every builderforce memory surface is now wired (on-prem, cloud container, cloud Worker/DO, web).
 - **Lint not enforced in CI and likely dirty.** CI runs build + test only. The two packages had divergent ESLint setups (runtime had `@typescript-eslint`, engine did not) now unified into one root config; `pnpm lint` has not been run to green and is absent from the CI gate. Closing this makes lint a real signal instead of decoration.
 - **`tsconfig` not wired for project references / incremental.** Root `tsconfig.json` lists references but the packages aren't `composite: true`, so `tsc -b` incremental builds and editor cross-package go-to-def rely on the built `dist` rather than source. Making the packages composite would speed builds and tighten editor UX.
 - **README claims unverified at runtime.** The "browser-trained SSM → exported model → pushed to agent as Evermind (the model itself, generation + write-through memory)" loop is documented as the product strategy but there is no end-to-end test in this repo exercising export→load→generate/recall across the two packages. An integration test would convert the narrative into a guarantee.
-- **Local working-copy folder still named `SSMjs`.** This monorepo lives in the former `SSMjs` checkout (its native git history is the base); the on-disk rename to `builderforce-memory` is blocked by VS Code holding a handle on the folder (the open `vscode.git.Git.log` tab) — ruled out tooling shells, the IDE is the locker. Cosmetic only — the GitHub repo, local remote URL, repo identity, and `package.json` name are all already `builderforce-memory`. Close the git-log tab/window, then run `Rename-Item C:\code\agentic\SSMjs builderforce-memory`.
-- **`mambacodejs` retired.** Local checkout removed and `SeanHogg/mambacodejs` archived on GitHub (history preserved here via subtree merge into `packages/memory-engine`). Its archive description points to `SeanHogg/builderforce-memory`, which now exists (rename landed) — the pointer resolves.
-- **Coverage excludes the WebGPU session layer (`src/session/**`) and barrels (`src/**/index.ts`).** `pnpm test:coverage` enforces a 100% global threshold, but `collectCoverageFrom` skips `src/session/**` — `MambaSession`, the WGSL/WebGPU `complete`/`completeStream`/`evaluate`/`embed` orchestration, `streaming.ts` sampling, `presets.ts`, and IDB weight `persistence.ts`. These bind to `@seanhogg/builderforce-memory-engine` + a GPU and can't be unit-tested without a WebGPU/`MambaModel` mock harness; the runtime/consumption surface that wraps them is at 100%. Closing this = a GPU-or-mock integration harness that drives `MambaSession` end-to-end (also closes the unverified export→load→recall loop noted above). Until then the engine boundary is covered only by the build + the consumers' own tests.
-- **[DONE] Fact injection is semantic by default.** `SSMAgent` defaults to `factSelection: 'semantic'`, which injects the top-`maxFacts` facts by `recallSimilar()` (SSM-embedding similarity). `'substring'` (`input.includes(f.key)`) remains as an opt-in legacy mode (`packages/memory/src/agent/SSMAgent.ts`).
-- **`@seanhogg/builderforce-memory-mcp` zod peer skew (v3 vs v4).** The new MCP package pins `zod@^3.23`, but `@anthropic-ai/claude-agent-sdk@0.3.163` requires `zod@^4` (peer warning at install). The SDK transport (`src/transports/sdk.ts`) dynamically imports the SDK and hands it zod-v3 raw shapes; basic shapes are cross-compatible so it compiles and runs, but this is unverified against v4-only schema behaviour and a consumer installing the Agent SDK inherits the mismatch. Closing = bump `memory-mcp` to `zod@^4`, re-verify the MCP SDK `registerTool` + tool shapes still type-check, then drop this note.
-- **[RESOLVED] `memory-mcp` headless recall is hybrid, not Jaccard.** The `builderforce-memory-mcp` stdio/HTTP bins rank recall through `MemoryStore.recallRanked` — BM25 fused with a dense ranking by Reciprocal Rank Fusion, then MMR — and the dense arm is an optional pure-CPU `EvermindTextEmbedder` (`BUILDERFORCE_MEMORY_MODEL`, no GPU) with a persistent vector cache. With no model configured the ordering is BM25 alone and the tool result says so ("Ranked by: lexical recall (fallback …)"). Importance (×(0.5+importance), the cloud recall's factor) and a 90-day half-life recency decay are applied after fusion by default (`createLocalMemoryStoreBackend({ ranking })`, `HybridRetrieveOptions.importanceWeight` / `recencyHalfLifeDays`).
+- **Coverage excludes the WebGPU session layer (`src/session/**`) and barrels (`src/**/index.ts`).** `pnpm test:coverage` enforces global thresholds of 90% statements, 85% branches, 95% functions and 92% lines, but `collectCoverageFrom` skips `src/session/**` — `MambaSession`, the WGSL/WebGPU `complete`/`completeStream`/`evaluate`/`embed` orchestration, `streaming.ts` sampling, `presets.ts`, and IDB weight `persistence.ts`. These bind to `@seanhogg/builderforce-memory-engine` + a GPU and can't be unit-tested without a WebGPU/`MambaModel` mock harness. Closing this = a GPU-or-mock integration harness that drives `MambaSession` end-to-end (also closes the unverified export→load→recall loop noted above). Until then the engine boundary is covered only by the build + the consumers' own tests.
+- **`@seanhogg/builderforce-memory-mcp` zod peer skew (v3 vs v4).** The MCP package now pins `zod@^4.6.7` in `dependencies`, matching the `zod@^4` that `@anthropic-ai/claude-agent-sdk@0.3.163` requires. Remaining: re-verify the SDK transport (`src/transports/sdk.ts`) and the MCP SDK `registerTool` tool shapes against v4-only schema behaviour, then drop this note.
 - **`memory-mcp` tests: unit + transport suites exist; no stdio round-trip yet.** `pnpm --filter @seanhogg/builderforce-memory-mcp test` builds and runs the node:test suites in `packages/memory-mcp/tests/` (`install`, `tools`, `http`, `compaction`, `recall-method`, `experience`, `lossless`) — installer/hook generation, gateway tools, HTTP auth + tenancy, compaction and snapshot freshness, ranker reporting + CPU embedding, experience, and lossless compaction / restore / backups / the memory-file resolver. Residual: no MCP stdio-handshake integration test, and `buildMemoryTools` top-K / truncation caps are exercised only indirectly.
 - **`memory-mcp` HTTP transport: tenant isolation is implemented; the remote store and read-through cache are open.** `createMemoryHttpHandler` resolves the bearer token to that tenant's own backend (`tenants` map or `resolveBackend`), compares tokens in constant time and applies an optional per-tenant rate limit, so one token cannot read another tenant's facts. What remains is the networked builderforce.ai memory backend (next item) and a `getOrSetCached` read-through cache on recall.
 - **No remote builderforce.ai memory backend yet.** `MemoryBackend` is the seam for "coordination flows through builderforce.ai", but only the local `MemoryStoreBackend` (per-process IndexedDB) ships. Cross-product/cross-machine shared memory needs a networked adapter implementing `recall/get/recallByTag/remember/forget` against builderforce.ai. Closing = build the remote read/write API + a `RemoteMemoryBackend` adapter; the tools and all three transports already consume it unchanged.
 - **agent-runtime should consume `@seanhogg/builderforce-memory-mcp` instead of hand-rolling memory exposure.** `Builderforce.ai/agent-runtime/src/infra/ssm-memory-service.ts` wraps `MemoryStore` with its own `remember`/`recallSimilar` and would separately need to surface those to its own Claude Agent SDK loop. The in-process SDK transport (`createMemoryMcpServer`, passing `ssmMemoryService.runtime` as the embedding backend) is the canonical seam for that. Closing = refactor agent-runtime to depend on this package, removing the parallel wrapper — a DRY consolidation, deferred as a cross-repo change out of scope for shipping the package.
 - **Facts share the cached system block, so any fact write busts the prefix.** Prompt caching now marks `System + Facts` as one ephemeral block. A fact update invalidates the whole cached prefix on the next turn. Acceptable (facts change slowly), but splitting the system prompt and the fact block into two `cache_control` breakpoints would let the static system prompt stay cached across fact writes. Deferred.
 - **OpenAI/Fetch bridges rely on provider-side auto-caching, not an explicit marker.** Only `AnthropicBridge` emits `cache_control`; OpenAI-compatible endpoints cache prefixes automatically when the stable system message comes first (it now does, via the runtime `system` split). No marker API exists to assert it — undocumented and unverifiable from this side. Note in bridge docs.
+- **Web `SemanticCache`: browser smoke test and L2 endpoint wiring are open.** The L1 cache ships; see the "own agents" entry in [docs/history.md](docs/history.md).
 
 ## License
 

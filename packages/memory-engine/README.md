@@ -1,6 +1,6 @@
 # @seanhogg/builderforce-memory-engine
 
-> BuilderForce Agent Memory — **engine layer**. WebGPU-accelerated Mamba-1/2/3 and Hybrid SSM kernels, written in **TypeScript**, compiled for use in any JavaScript application. *(Successor to the git-only `mambacode.js` engine, which was never published to npm.)*
+> BuilderForce Agent Memory — **engine layer**. On-device models for JavaScript: WebGPU Mamba-1/2/3 and hybrid models, the CPU `EvermindLM`, training, import and export. *(Successor to the git-only `mambacode.js` engine, which was never published to npm.)*
 
 [![npm](https://img.shields.io/npm/v/@seanhogg/builderforce-memory-engine)](https://www.npmjs.com/package/@seanhogg/builderforce-memory-engine)
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
@@ -10,20 +10,38 @@
 ## Where this fits
 Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([definitions](https://github.com/SeanHogg/Builderforce.ai/blob/main/docs/specs/README.md)). This package serves **every stage**: the SSM engine that powers Evermind memory and local inference.
 
-> **Technical report & peer review.** The kernels and discretisations here are specified mathematically in the Evermind technical report ([`../../publication/evermind/`](../../publication/evermind)). Its adversarial [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md) flags engine-level items worth knowing before depending on them at scale: the "parallel" selective scan walks tiles sequentially, `softplus` is the unstable `log(1+exp(v))` form, int8 quantisation uses a single per-tensor scale (weights only), and GPU buffers are allocated per call (no pool). Tracked as `EVM-1/EVM-8`. Several of these were addressed in the v2026.6.33–v2026.6.35 hardening (e.g. stable softplus); the engine also now ships a benchmarking harness (`src/bench/`). See the resolution addendum in [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md).
+> **Technical report & peer review.** The kernels and discretisations here are specified mathematically in the Evermind technical report ([`../../publication/evermind/`](../../publication/evermind)). Its adversarial [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md) flags engine-level items worth knowing before depending on them at scale: the "parallel" selective scan walks tiles sequentially, the Mamba-3 kernel's `softplus` is the unstable `log(1+exp(v))` form, and GPU storage buffers are allocated per call. Tracked as `EVM-1/EVM-8`. Several of these were addressed in the v2026.6.33–v2026.6.35 hardening (e.g. stable softplus); the engine also now ships a benchmarking harness (`src/bench/`). See the resolution addendum in [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md).
 
 ---
 
-## What's New in v2.0.0
+## What is in the engine
 
-| Feature | Detail |
+| Group | Main exports |
 |---|---|
-| **Mamba-2 (SSD)** | Structured State Space Duality — chunked matmul scan, multi-head, scalar A, inner RMSNorm |
-| **Mamba-3** | Complex-valued states (ℂ^N), ET discretisation, MIMO recurrence, 2× smaller state size |
-| **AttentionBlock** | Causal multi-head attention for hybrid (Jamba/Zamba) layer schedules |
-| **HybridMambaModel** | Per-layer type schedule — mix mamba1/2/3/attention freely |
-| **MBJS v2 format** | Layer-type metadata in checkpoint header; v1 files still load unchanged |
-| **`MambaBlock` alias** | Kept as deprecated alias for `Mamba1Block` until 3.0.0 |
+| Mamba and hybrid models (WebGPU) | `HybridMambaModel`, `MambaModel`, `Mamba1Block`, `Mamba2Block`, `Mamba3Block`, `AttentionBlock` |
+| Evermind language model (CPU) | `EvermindLM`, `EvermindLMTrainer`, and `EvermindTextEmbedder` for embeddings without a GPU |
+| Mixture of experts | `SharedExpertMoE`, `MoETrainer` |
+| Training | `MambaTrainer`, `LoRAAdapter`, `EvermindLMLoRA`, `quantizeBase` (QLoRA), `DynamicLossScaler` (mixed precision) |
+| Model packages and federated learning | `EvermindModelPackage`, `adaptAndDiff`, `mergeCheckpointDiffs`. See [Evermind learning pipeline](#evermind-learning-pipeline) |
+| Export | `exportEvermind`, `exportSafetensors`, `exportOnnx`, `exportGguf` |
+| Import | `importEvermind`, `safetensorsToTensors`, and `portForeignMamba` for Mamba, Falcon Mamba and Codestral Mamba weights |
+| Image and video codecs | `ImageRVQCodec`, `VideoRVQCodec`, `MultimodalVocab`, `generateImage`, `generateVideo` |
+| Limbic (affect) model | `LimbicModel`, `LimbicTrainer`, `compileLimbicState` |
+| Experience | Recorded demonstrations compiled into reusable procedures (Train Once), with schedules and approvals |
+| ML task catalog | Small models for bounded questions, run without a GPU or an LLM call. See the [catalog](../../docs/ml-task-catalog.md) |
+| Benchmarking | `benchmarkModel`, `compareModels`, `trainAndBenchmark`. See [Benchmarking](#benchmarking) |
+
+### Entry points
+
+| Import | What it is |
+|---|---|
+| `@seanhogg/builderforce-memory-engine` | Everything above |
+| `…/device` | Device checks: `probeWebGpuAdapter`, `requestWebGpuDevice`, `probeWebNn`, `detectWasmSimd`, `probeRuntimeCapabilities` |
+| `…/limbic` | The affect rules without the model or the GPU code |
+| `…/ml/classical` | Classical models: k-NN, naive Bayes, logistic and linear regression, k-means, gradient boosting, isolation forest, anomaly detection |
+| `…/ml/tasks/check-scheduler` | `CHECK_SCHEDULER_TASK`: decides whether a change needs a benchmark, diff-coverage or mutation run |
+
+Mamba-1 checkpoints load unchanged. `MambaBlock` is a deprecated alias of `Mamba1Block`.
 
 ---
 
@@ -38,7 +56,7 @@ Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([
 | **Hardware target** | WebGPU (WGSL) — Chrome 113+, Edge 113+, Firefox Nightly |
 | **No heavy frameworks** | Zero TensorFlow.js / Transformers.js dependencies |
 | **On-device training** | Tape-based autograd + AdamW GPU optimizer |
-| **Quantization** | FP16 weights, Int8 activations |
+| **Quantization** | FP16 and Int8 helpers, per tensor or per channel |
 | **Tokenizer** | Browser-side BPE (Qwen2.5-Coder compatible) |
 | **WSLA mode** | Fast-adapt: trains only the selective projection rows |
 | **Benchmarking** | Held-out perplexity, bits-per-token, top-1/top-k accuracy, throughput + model A/B |
@@ -65,6 +83,29 @@ const result = trainAndBenchmark(corpus, { epochs: 30, heldOutRatio: 0.25 });
 ```
 
 Metrics: held-out perplexity, bits-per-token, top-1/top-k next-token accuracy, and forward throughput. 14 unit tests in `tests/bench.test.ts`. This is the measurement instrument behind the Evermind technical report's H2/H3 hypotheses, and it drives the Studio's on-device benchmark scorecard.
+
+### Adaptation cost
+
+The time to fit a private copy of a model on one contribution (one epoch, no skipping).
+Measured 2026-12-29 on an Intel Core Ultra 7 165H, Windows 11, Node 26.13.1.
+
+| Window (tokens) | Positions | Per adaptation | Per 1,000 positions |
+|---:|---:|---:|---:|
+| 32 | 2,304 | 41 ms (41–43) | 72 ms |
+| 64 (production setting) | 2,312 | 38 ms (37–38) | 65 ms |
+| 128 | 2,312 | 36 ms (35–38) | 62 ms |
+
+This is a small model on the CPU: `dModel` 32, 2 layers, hidden size 48, 42,336
+parameters. Positions cover four adaptations and do not depend on hardware, so compare
+those across machines. Times are medians of five passes, with the range in brackets.
+The command below runs a larger grid that includes these rows.
+
+```bash
+pnpm --filter @seanhogg/builderforce-memory-engine bench:adapt
+```
+
+No held-out quality score is published yet. Full results are in the
+[performance review](../../docs/performance-review.md#current-results-2026-12-29).
 
 ---
 
@@ -220,53 +261,28 @@ Input (B, L, D)
 
 ```
 src/
-├── index.ts                         ← public API entry point (v2.0.0)
-├── kernels/
-│   ├── selective_scan.ts            ← WGSL: S6 forward/backward (Mamba-1)
-│   ├── ssd.ts                       ← WGSL: chunked SSD forward/backward (Mamba-2)
-│   ├── complex_ssd.ts               ← WGSL: complex SSD + ET + MIMO (Mamba-3)
-│   ├── attention.ts                 ← WGSL: tiled causal MHA forward/backward
-│   ├── conv1d.ts                    ← WGSL: 1D causal convolution (+ groups param)
-│   ├── linear_projection.ts         ← WGSL: tiled GEMM
-│   ├── weight_update.ts             ← WGSL: AdamW + gradient clipping
-│   └── activations.ts               ← WGSL: SiLU, RMSNorm, Softmax
-├── model/
-│   ├── sequence_layer.ts            ← SequenceLayer interface (LayerType, LayerParam)
-│   ├── mamba1_block.ts              ← Mamba1Block (renamed from MambaBlock)
-│   ├── mamba2_block.ts              ← Mamba2Block (SSD)
-│   ├── mamba3_block.ts              ← Mamba3Block (complex + MIMO + ET)
-│   ├── attention_block.ts           ← AttentionBlock (causal MHA)
-│   └── mamba_model.ts               ← HybridMambaModel + MambaModel alias
-├── training/
-│   ├── autograd.ts                  ← Tape-based AD + loss helpers
-│   └── trainer.ts                   ← MambaTrainer (AdamW, WSLA)
-├── bench/
-│   ├── metrics.ts                   ← perplexity, bits-per-token, top-1/top-k accuracy
-│   └── harness.ts                   ← benchmarkModel / compareModels / trainAndBenchmark
-├── tokenizer/
-│   └── bpe.ts                       ← Browser-side BPE tokenizer
-└── utils/
-    ├── gpu_utils.ts                 ← WebGPU device/buffer management
-    └── quantization.ts              ← FP16 / Int8 quantization
+├── index.ts      Public API
+├── bench/        Perplexity, accuracy, throughput, model comparison
+├── codec/        Image and video codecs, multimodal vocabulary
+├── device/       WebGPU, WebNN and WASM checks
+├── evermind/     Model package, adaptation, delta wire format, merge
+├── experience/   Demonstrations, procedures, runs, schedules
+├── export/       safetensors, ONNX, GGUF
+├── import/       safetensors and other Mamba-family weights
+├── kernels/      WGSL shaders
+├── limbic/       Affect rules, model and trainer
+├── lm/           EvermindLM and its text embedder
+├── ml/           Task catalog, runner, trainer, classical models
+├── model/        Mamba-1/2/3 and attention blocks, hybrid model
+├── moe/          Mixture of experts
+├── optim/        AdamW
+├── tokenizer/    BPE tokenizer
+├── training/     Autograd, trainer, LoRA, mixed precision, CPU gradients
+└── utils/        GPU buffers, quantization, checkpoint deltas, CRC, RNG
 
-tools/                               ← Model building & checkpoint tooling
-├── generate-bin.js                  ← CLI: generate an MBJS v2 checkpoint from scratch
-├── pretrain.html                    ← Browser: pretrain a model on a text corpus
-└── convert.html                     ← Browser: convert HuggingFace Mamba → MBJS format
-
-tests/
-├── kernels.test.ts
-├── autograd.test.ts
-├── bpe.test.ts
-├── quantization.test.ts
-└── bench.test.ts
-
-docs/
-├── getting-started.md
-├── integration-architecture.md
-├── weight-lifecycle.md
-├── api-reference.md
-└── prd-mambacode-v2-v3-hybrid.md    ← PRD: Mamba-2/3/hybrid implementation spec
+tools/            Command-line and browser tools (below)
+tests/            Unit tests
+docs/             Getting started, API reference, weight lifecycle, design notes
 ```
 
 ---
@@ -388,7 +404,7 @@ npm run lint    # ESLint
 | Edge | 113+ | ✅ Supported |
 | Firefox | Nightly | ✅ (flag: `dom.webgpu.enabled`) |
 | Safari | 18+ | ⚠️ Partial |
-| Node.js | 18+ | ⚠️ Needs a WebGPU adapter (for example `@webgpu/node`); see the Node.js section of the [runtime README](../memory/README.md) |
+| Node.js | 18+ | ⚠️ Needs a WebGPU adapter (for example the `webgpu` package); see the Node.js section of the [runtime README](../memory/README.md) |
 
 ---
 

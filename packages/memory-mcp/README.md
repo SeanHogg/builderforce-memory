@@ -1,7 +1,30 @@
 # @seanhogg/builderforce-memory-mcp
 
-Expose [`@seanhogg/builderforce-memory`](../memory) to any MCP client. One token-saving
-tool core over a pluggable `MemoryBackend`, three transports:
+Give any MCP client a persistent memory. Install it into every supported agent on this machine:
+
+```bash
+npx -y -p @seanhogg/builderforce-memory-mcp builderforce-memory-install
+```
+
+Supported hosts: Claude Code, Claude Desktop, Cursor, Windsurf, VS Code, Cline, Gemini CLI and
+Codex CLI. They share one store. Options are in
+[One-shot install](#one-shot-install-into-any-mcp-host-not-just-claude).
+
+**Tools:** recall, get, recall by tag, remember, forget, compact and restore. With a workspace key,
+token usage and model efficiency. Opt-in, recorded demonstrations and procedures. See
+[the tool contract](#the-tool-contract-v2) and [Experience](#experience--what-evermind-has-done-opt-in).
+
+| Entry point | What it is |
+|---|---|
+| `@seanhogg/builderforce-memory-mcp` | The server, transports, local backend and installer, for use from code |
+| `…/compaction` | The compaction rules, with no dependencies. See [Compaction rules](#compaction-rules-seanhoggbuilderforce-memory-mcpcompaction) |
+| `…/experience` | The host and tools for demonstrations, procedures and runs |
+| `builderforce-memory-mcp` | Command: the stdio server |
+| `builderforce-memory-mcp-http` | Command: the HTTP server |
+| `builderforce-memory-install` | Command: the installer |
+
+It exposes [`@seanhogg/builderforce-memory`](../memory) through one tool core over a pluggable
+`MemoryBackend`, with three transports:
 
 | Transport | Factory | Consumed as | Use when |
 |---|---|---|---|
@@ -42,6 +65,22 @@ the description is what drives should-call rate. Pair this with prompt caching (
 the tool set identical across tenants so the cached prefix survives) and context
 editing (prune stale recalled facts) for the full win.
 
+## Performance
+
+Startup of the local backend, by number of stored facts. Measured 2026-12-29 on an Intel Core Ultra 7 165H, Windows 11, Node 26.13.1.
+
+| Facts | Ready | First lookup | Heap after GC | RSS |
+|---:|---:|---:|---:|---:|
+| 0 | 53 ms (52–55) | 2.9 ms | 6.21 MiB | 60.9 MiB |
+| 500 | 78 ms (75–86) | 0.5 ms | 7.39 MiB | 66.0 MiB |
+| 1,000 | 101 ms (88–113) | 0.6 ms | 8.27 MiB | 70.6 MiB |
+
+Each figure is the median of five passes, and each pass is the median of five fresh
+processes. Brackets show the range. A busy machine can take two to three times as long.
+Semantic recall was off, and an embedder adds time. To reproduce, run `pnpm build` and
+`pnpm bench:startup` in the repository. Full results are in the
+[performance review](../../docs/performance-review.md#current-results-2026-12-29).
+
 ## The tool contract (v2)
 
 `memory_recall`, `memory_remember` and `memory_forget` are defined ONCE, in
@@ -54,6 +93,19 @@ build their schemas from it, so the three never drift.
 | `memory_recall` | `query` (required), `limit` |
 | `memory_remember` | `key`, `content` (required), `tags`, `importance`, `ttlMs` (milliseconds, at most 365 days), `scope` |
 | `memory_forget` | `key` (required) |
+
+The server also registers these memory tools (not part of the shared contract):
+
+| Tool | Parameters | Notes |
+| --- | --- | --- |
+| `memory_get` | `key` (required) | Fetch one memory by its exact key. |
+| `memory_recall_by_tag` | `tag` (required), `limit` | List memories carrying a tag. |
+| `memory_compact` | `keys` (required), `stub`, `version`, `maxChars` | Write tool. Losslessly stub memories the local Evermind already answers; see "Compaction rules" below. |
+| `memory_restore` | `json`, `file` (stdio bin only) | Write tool. Restore the text of `(content lost)` stubs from an export. |
+
+`memory_compact` and `memory_restore` are only registered on a writable backend.
+
+**Gateway tools (only when `BUILDERFORCE_API_KEY` is set):** `token_usage` (today's token spend and budget for the workspace) and `model_efficiency` (which models performed best/cheapest for the workspace's recent work). Both take no parameters and read from `BUILDERFORCE_GATEWAY_URL`.
 
 - **`scope` is not supported here** (this server keeps one flat store): it is not advertised, and a call that sends it fails with a message saying so rather than being ignored.
 - **Failures** are MCP errors: `isError: true` with one text block, `<tool> failed: <message>` (an `Error` contributes its message only).
@@ -159,6 +211,7 @@ default, so ordinary coding-agent installs never carry them in their tool list.
 | Tools | |
 |---|---|
 | `experience_info` | Snapshot file, screenshot folder, model path, counts. |
+| `experience_overview` | Counts per brain region and recent activity, for drawing the brain (`days`, 1–365, optional). Includes the model version. |
 | `experience_forget_all` | Delete every episode, screenshot, procedure and run (`confirm: true`). Memories and the model are untouched. |
 | `episode_save` / `_list` / `_get` / `_forget` | Demonstrations. Screenshots go in `episodes/<id>/` and are deleted with the episode. |
 | `skill_preview` / `_compile` / `_list` / `_get` / `_forget` / `_schedule`, `skills_due` | Train Once procedures and schedules. The shared server advertises these under `memory__procedure_*` and `memory__procedures_due`. Existing names remain valid for saved calls. |
@@ -184,7 +237,9 @@ Writes the stdio server entry into each host's own config, idempotently and with
 VS Code, Cline, Gemini CLI, Codex CLI**. Every agent points at one shared store
 at `~/.builderforce-memory/memory.json`. First use imports a legacy snapshot and
 its archive from `~/.claude/builderforce-memory/` when the canonical snapshot is
-absent. It also imports legacy experience and episode screenshots when the\ncanonical experience snapshot is absent. When both fact snapshots exist,\nthe canonical snapshot is used and the legacy copy
+absent. It also imports legacy experience and episode screenshots when the
+canonical experience snapshot is absent. When both fact snapshots exist,
+the canonical snapshot is used and the legacy copy
 remains available for recovery. Re-run the installer to update old host entries
 and Claude hooks that pinned the legacy path. Use `--memory-file` or
 `BUILDERFORCE_MEMORY_FILE` for an explicit store. `--readonly` drops the write
@@ -229,7 +284,9 @@ mcpServers: {
 }
 ```
 
-Env: `BUILDERFORCE_MEMORY_DB` (db name), `BUILDERFORCE_MEMORY_READONLY=1` (drop write tools).
+Env: `BUILDERFORCE_MEMORY_DB` (db name), `BUILDERFORCE_MEMORY_READONLY=1` (drop write tools),
+`BUILDERFORCE_API_KEY` (`bfk_*` tenant key; when set, exposes the gateway cost tools),
+`BUILDERFORCE_GATEWAY_URL` (gateway base URL, default `https://api.builderforce.ai`).
 
 ## Quick start — HTTP (multi-tenant)
 
@@ -287,10 +344,11 @@ Every overwrite of a shared store file (`SharedJsonFile`: the snapshot, the arch
 
 ## Dependencies
 
-`@modelcontextprotocol/sdk` + `zod` are hard deps. `@anthropic-ai/claude-agent-sdk`
-(SDK transport), `@seanhogg/builderforce-memory` + `fake-indexeddb` (local backend) are
-**optional peers**, imported indirectly — install only what your transport/backend
-needs.
+`@modelcontextprotocol/sdk`, `zod`, `@seanhogg/builderforce-memory` and
+`@seanhogg/builderforce-mcp` are hard dependencies. `@anthropic-ai/claude-agent-sdk`
+(SDK transport), `@seanhogg/builderforce-memory-engine` and `fake-indexeddb` (local
+backend) are **optional peers**, imported indirectly — install only what your
+transport/backend needs.
 
 ## License
 

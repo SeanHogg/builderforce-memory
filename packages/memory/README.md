@@ -1,16 +1,127 @@
 # @seanhogg/builderforce-memory
 
-> **JavaScript-native AI runtime** — SSM execution + Transformer orchestration + online distillation + persistent agent memory.
+> **Memory, knowledge and agent runtime for JavaScript**: a persistent fact store, a directory knowledge graph, enterprise RAG, agent orchestration, LLM bridges and on-device models.
 
 [![npm](https://img.shields.io/npm/v/@seanhogg/builderforce-memory)](https://www.npmjs.com/package/@seanhogg/builderforce-memory)
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 
-`@seanhogg/builderforce-memory` is the **runtime layer** of BuilderForce Agent Memory — a complete, self-contained AI runtime built directly on top of [`@seanhogg/builderforce-memory-engine`](https://www.npmjs.com/package/@seanhogg/builderforce-memory-engine). It includes the full session layer (previously `@seanhogg/mambakit`) as an internal layer, so you only need one package. *(Formerly published as `@seanhogg/ssmjs`.)*
+`@seanhogg/builderforce-memory` is the **runtime layer** of BuilderForce Agent Memory — built on [`@seanhogg/builderforce-memory-engine`](https://www.npmjs.com/package/@seanhogg/builderforce-memory-engine). Most subpaths need no GPU and no engine: import only what you use. The root entry adds model sessions, routing and distillation. *(Formerly published as `@seanhogg/ssmjs`.)*
 
 ## Where this fits
 Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([definitions](https://github.com/SeanHogg/Builderforce.ai/blob/main/docs/specs/README.md)). This package serves **every stage**: Evermind, the agent memory and knowledge layer that the other stages read from and write to.
 
 > **Technical report & peer review.** The runtime's design — Write-Through Cognition, hybrid recall, the inference router, and online distillation — is specified in the Evermind technical report ([`../../publication/evermind/`](../../publication/evermind)). Its adversarial [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md) is candid about runtime-level gaps to weigh before production: recall is an `O(N)` scan with no ANN index and frequently uses the lexical (Jaccard) fallback rather than dense embeddings; the "stable subject key" is **caller-supplied and not yet canonicalized** (so the single-incumbent guarantee rests on an unenforced precondition); recalled facts are injected unsanitized (memory-poisoning surface); and the online loop has no catastrophic-forgetting guard. Tracked as `EVM-1…EVM-8`. These have since been resolved in the v2026.6.34 hardening — an HNSW ANN index (`src/retrieval/hnsw.ts`) gates the exact scan, a subject-key canonicalizer (`src/cognition/canonicalize.ts`) runs inside `commit()`, recall is fenced, and the online loop has a forgetting guard — and the engine now ships a benchmarking harness for measured quality. See the resolution addendum in [`PEER-REVIEW.md`](../../publication/evermind/PEER-REVIEW.md).
+
+---
+
+## Entry points
+
+Import from `@seanhogg/builderforce-memory` or one of its subpaths.
+
+| Subpath | What it is for |
+|---|---|
+| `.` | Everything that needs a session: `SSM.create`, `SSMAgent`, `InferenceRouter`, `DistillationEngine`, the LLM bridges, the semantic cache, `EvermindCognition` and the training workflows |
+| `./memory` | `MemoryStore`: facts with TTL, tags, importance and hybrid recall. See [Memory System](#memory-system) |
+| `./retrieval` | Chunking, BM25, rank fusion, MMR, recency decay and the hybrid retriever. No engine |
+| `./knowledge` | The directory knowledge graph. See [Knowledge graph](#knowledge-graph-seanhoggbuilderforce-memoryknowledge) |
+| `./knowledge/pack` | `encodePack`, `decodePack` and `diffEntries`: the compact format a client syncs a knowledge graph to a server in |
+| `./knowledge-memory` | `createKnowledgeMemory`: ingest documents, search them and assemble cited context, saved in IndexedDB (`createIndexedDbKnowledgePersistence`) or in memory |
+| `./working` | In-run working memory and code maps. See [Working memory](#working-memory-and-code-maps-seanhoggbuilderforce-memoryworking) |
+| `./workspace` | The `.builderforce/` folder layout and memory files. See [Workspace layout](#workspace-layout-and-memory-files-seanhoggbuilderforce-memoryworkspace) |
+| `./handoff` | `packHandoff` fits a conversation into another model's window (`handoffBudget`); `volatileTail` builds the per-turn message that keeps the prompt cache warm |
+| `./evermind` | Project recall and serving an Evermind model. See [Evermind](#evermind-recall-and-serving-seanhoggbuilderforce-memoryevermind) |
+| `./distillation` | The distillation engine and its ports. See [Distillation](#distillation) |
+| `./ingest`, `./vectorstore`, `./rag` | Ingestion pipelines, vector-store adapters and scoped, cited retrieval. See [Enterprise architecture](../../README.md#enterprise-architecture) |
+| `./orchestration`, `./telemetry`, `./eval` | Agent graphs, tracing and cost metrics, and the evaluation gate. See [Enterprise architecture](../../README.md#enterprise-architecture) |
+| `./wire` | Reads streamed LLM responses (`readSseDataFrames`), normalises usage totals (`readUsageFields`), and a small chat client (`chatComplete`, `chatStream`) |
+| `./stats` | Calibration (`fitPlattScaling`, `fitIsotonic`), sequential tests (`signTestSprt`), change points (`cusum`, `bayesianOnlineChangePoint`) and Thompson sampling (`thompsonRank`). Deterministic |
+| `./tokens` | `estimateTokens`: the token estimate used where no tokenizer is available |
+| `./idb` | `openIdbStore` and `lazyIdbStore`: a small IndexedDB store helper |
+| `./tool-contract` | The shared schemas of `memory_recall`, `memory_remember` and `memory_forget` (contract v2) |
+
+---
+
+## Installation
+
+```bash
+npm install @seanhogg/builderforce-memory
+# or
+pnpm add @seanhogg/builderforce-memory
+```
+
+`@seanhogg/builderforce-memory` includes the full session layer (previously `@seanhogg/mambakit`).
+`@seanhogg/builderforce-memory-engine` is a peer dependency — install it alongside:
+
+```bash
+npm install @seanhogg/builderforce-memory @seanhogg/builderforce-memory-engine
+```
+
+### Node.js requirements
+
+Node.js 18+ is required. Two additional shims are needed for Node.js:
+
+```bash
+npm install webgpu fake-indexeddb
+```
+
+- [`webgpu`](https://www.npmjs.com/package/webgpu) — Dawn-based WebGPU for Node.js; drives all WGSL compute kernels
+- `fake-indexeddb` — in-memory IndexedDB compatible with the IDB spec; used by `MemoryStore`
+
+---
+
+## Quick Start
+
+### Browser
+
+```ts
+import { SSM, AnthropicBridge } from '@seanhogg/builderforce-memory';
+
+const runtime = await SSM.create({
+  session: { modelSize: 'small', mambaVersion: 'mamba2' },
+  bridge : new AnthropicBridge({ apiKey: 'sk-ant-...' }),
+});
+
+// Generate — routes to SSM or transformer automatically
+const answer = await runtime.generate('What is a state space model?');
+
+// Streaming — always SSM for low-latency output
+for await (const token of runtime.stream('function fibonacci(')) {
+  console.log(token);
+}
+
+// Fine-tune on your content
+await runtime.adapt(myCodebase);
+runtime.destroy();
+```
+
+### Node.js
+
+```ts
+import { create as createGPU, globals } from 'webgpu';
+import { IDBFactory } from 'fake-indexeddb';
+import { SSM, MemoryStore, SSMAgent } from '@seanhogg/builderforce-memory';
+
+Object.assign(globalThis, globals); // GPUBufferUsage and the other WebGPU constants
+const gpuAdapter = await createGPU([]).requestAdapter({ powerPreference: 'high-performance' });
+const idbFactory = new IDBFactory();
+
+const runtime = await SSM.create({
+  session: {
+    gpuAdapter,
+    idbFactory,
+    modelSize: 'small',
+  },
+});
+
+const memory = new MemoryStore({ idbFactory });
+const agent  = new SSMAgent({ runtime, memory });
+await agent.init();   // loads persisted history if present
+
+const reply = await agent.think('Explain this codebase');
+console.log(reply);
+
+await agent.destroy(); // persists history, releases GPU
+```
 
 ---
 
@@ -30,17 +141,24 @@ The layered stack:
                  └── src/distillation/  DistillationEngine
 ```
 
-| Capability                   | @seanhogg/builderforce-memory |
-|------------------------------|--------|
-| Simple session API           | ✅     |
-| WebGPU execution             | ✅     |
-| SSM variants (1/2/3/hybrid)  | ✅     |
-| Transformer bridge           | ✅     |
-| Intelligent routing          | ✅     |
-| Online distillation          | ✅     |
-| Persistent semantic memory   | ✅     |
-| Agent workflows              | ✅     |
-| Create-an-LLM pipeline + diagnostics | ✅ |
+---
+
+## Performance
+
+Measured 2026-12-29 on an Intel Core Ultra 7 165H, Windows 11, Node 26.13.1. Each
+figure is the median of five passes, with the range in brackets. Read them as local
+medians, not guarantees: a busy machine can take two to three times as long.
+
+| Measure | Result |
+|---|---|
+| Ten most similar pairs among 10,000 cards | 32 ms (31–63) |
+| Ten most similar pairs among 40,000 cards | 101 ms (99–157) |
+| 5,000 journaled overwrites, in memory | 5.9 ms (5.3–6.7) |
+
+The pairs use synthetic 32-dimensional codes, and the overwrites exclude disk I/O. For
+the cost of a search, see [Exact search or a graph](#exact-search-or-a-graph-exactbelow).
+Commands and full results are in the
+[performance review](../../docs/performance-review.md#current-results-2026-12-29).
 
 ---
 
@@ -72,15 +190,26 @@ Generic build step types (compose your own pipeline via the step registry):
 
 ---
 
-## Evermind recall contract (`@seanhogg/builderforce-memory/evermind`)
+## Evermind recall and serving (`@seanhogg/builderforce-memory/evermind`)
 
-A dependency-free subpath a browser chat client can import without the rest of the runtime:
+A dependency-free subpath a browser chat client can import without the rest of the runtime.
+
+### Recall
+
 
 - `EvermindRecallItem`, `EvermindRecallResult` — what a project Evermind recall returns.
 - `rankEvermindRecall`, `hashRecallQuery` — the lexical recall ranker.
 - `countReconciledMemories` — which recalled memories an answer restates (write-through reconcile).
 - `formatEvermindMemoryBlock` — the recalled-memory prompt block, each item neutralised with `sanitizeRecalledFact`.
 - `EVERMIND_MIN_TEACH_CHARS` — the teach floor below which a turn is never contributed.
+
+### Serving
+
+You pass the model and tokenizer in; the subpath itself does not load the engine.
+
+- `generateEvermindText` — answers a chat with an Evermind model, within a token limit and a time budget (`deadlineMs`).
+- `generateEvermindWithTools` — the same, with tool calls. `planEvermindToolCall` picks the tool and fills its arguments; the JSON structure comes from the tool's schema, so a call is always well formed.
+- `assessTextCoherence` — rejects garbled output, so the caller can fall back to another model.
 
 ## Working memory and code maps (`@seanhogg/builderforce-memory/working`)
 
@@ -285,110 +414,6 @@ if (await confirm(detail.plan.estimatedModelCalls)) {
 ```
 
 When `plan` is omitted, `reviewDirectory` plans with `compare` set to whether it was given both `similar` and `judgement`, so a host that does not pass `similar` is estimated correctly. When a host passes a `plan` it built itself, the `compare` option it planned with must match the ports it passes.
-
-## Contract tests
-
-`src/contract/` pins what consumers (agent-tools, the VS Code host, the API) depend on, so a breaking change
-fails memory's own CI before a release rather than in the consumers.
-
-| Test | Pins |
-|---|---|
-| `exports.contract.test.ts` | the exact runtime names of every `package.json` `exports` subpath (`exports.snapshot.json`) |
-| `types.contract.test.ts` | the shapes consumers read (`KnowledgeSnapshot`, `ReviewReport`, `ReviewRun`, `ExtractJob`, `KnowledgeStore`, `LocalSnapshotStore`, `GraphSystem`, …); type-checked by `npm run check:contract-types` |
-| `dist.contract.test.ts` | every `exports` entry has its `import` and `types` file in `dist/` (runs after the build) |
-| `pack.contract.test.ts` | `./knowledge/pack` encodes the same pack to the same bytes and round trips |
-| `regression.*.test.ts` | bugs fixed earlier, one `regression: <what broke>` test each |
-
-**A failing contract test means a consumer-visible change.** Do not just make it green:
-
-1. Decide if the change is intended. If not, fix the code.
-2. If it is, update the contract deliberately: `UPDATE_EXPORTS_SNAPSHOT=1 npm test -- src/contract/exports` rewrites the
-   export snapshot; edit `types.contract.test.ts` for a changed shape.
-3. Note it in the CHANGELOG (under "Breaking" when a name was removed or renamed, or a shape narrowed).
-4. Bump the consumers in the same release.
-
-## Installation
-
-```bash
-npm install @seanhogg/builderforce-memory
-# or
-pnpm add @seanhogg/builderforce-memory
-```
-
-`@seanhogg/builderforce-memory` includes the full session layer (previously `@seanhogg/mambakit`).
-`@seanhogg/builderforce-memory-engine` is a peer dependency — install it alongside:
-
-```bash
-npm install @seanhogg/builderforce-memory @seanhogg/builderforce-memory-engine
-```
-
-### Node.js requirements
-
-Node.js 18+ is required. Two additional shims are needed for Node.js:
-
-```bash
-npm install @webgpu/node fake-indexeddb
-```
-
-- `@webgpu/node` — Dawn-based WebGPU for Node.js; drives all WGSL compute kernels
-- `fake-indexeddb` — in-memory IndexedDB compatible with the IDB spec; used by `MemoryStore`
-
----
-
-## Quick Start
-
-### Browser
-
-```ts
-import { SSM, AnthropicBridge, SSMAgent, MemoryStore } from '@seanhogg/builderforce-memory';
-
-const runtime = await SSM.create({
-  session: { modelSize: 'small', mambaVersion: 'mamba2' },
-  bridge : new AnthropicBridge({ apiKey: 'sk-ant-...' }),
-});
-
-// Generate — routes to SSM or transformer automatically
-const answer = await runtime.generate('What is a state space model?');
-
-// Streaming — always SSM for low-latency output
-for await (const token of runtime.stream('function fibonacci(')) {
-  process.stdout.write(token);
-}
-
-// Fine-tune on your content
-await runtime.adapt(myCodebase);
-runtime.destroy();
-```
-
-### Node.js
-
-```ts
-import { create as createGPU } from '@webgpu/node';
-import { IDBFactory }          from 'fake-indexeddb';
-import { SSM, MemoryStore, SSMAgent } from '@seanhogg/builderforce-memory';
-
-const gpuAdapter = await createGPU().requestAdapter({ powerPreference: 'high-performance' });
-const idbFactory = new IDBFactory();
-
-const runtime = await SSM.create({
-  session: {
-    gpuAdapter,
-    idbFactory,
-    modelSize: 'small',
-  },
-});
-
-const memory = new MemoryStore({ idbFactory });
-const agent  = new SSMAgent({ runtime, memory });
-await agent.init();   // loads persisted history if present
-
-const reply = await agent.think('Explain this codebase');
-console.log(reply);
-
-await agent.destroy(); // persists history, releases GPU
-```
-
----
 
 ## Custom Tokenizers
 
@@ -644,6 +669,41 @@ Facts retrieved from `MemoryStore` are sorted by `importance` descending before 
 
 ---
 
+## Write-Through Cognition
+
+`EvermindCognition` keeps one current belief per subject. `commit()` compares a new fact with the stored one and augments, confirms, supersedes or rejects it, using evidence your app supplies. `recall()` never serves a belief that has since been replaced. It works over any store with the `CognitionFactStore` shape, `MemoryStore` included. Example: [root README](../../README.md#write-through-cognition-evermind).
+
+## Semantic cache
+
+`SemanticCache` reuses an earlier answer when a new prompt means the same thing. `SemanticCachingBridge` puts it in front of any LLM bridge, `FetchSemanticCacheBackend` shares it between surfaces, and `indexedDbSemanticCache` keeps it across page loads. Example: [root README](../../README.md#cutting-token-cost).
+
+## Vertex AI
+
+`VertexAIBridge` calls Gemini, or Claude served through Vertex, and `VertexAIEmbedder` creates embeddings. You supply `getAccessToken`; the package never stores credentials.
+
+```ts
+import { VertexAIBridge } from '@seanhogg/builderforce-memory';
+
+const bridge = new VertexAIBridge({ projectId: 'my-project', getAccessToken: () => fetchToken() });
+```
+
+## Limbic session
+
+`LimbicSession` runs the trainable affect model on WebGPU, or on the CPU when there is no GPU.
+
+```ts
+import { LimbicSession } from '@seanhogg/builderforce-memory';
+
+const limbic = await LimbicSession.create({ allowCpuFallback: true });
+const { delta, reward } = await limbic.step(experienceEmbedding, state);
+```
+
+## Publish to Hugging Face
+
+`publishToHuggingFace(result, { repoId, token })` uploads an engine export to the Hub. It needs the optional `@huggingface/hub` package and a token with write access. `writeExportToDir` writes the same files to a folder instead.
+
+---
+
 ## Migration from MambaKit
 
 `@seanhogg/mambakit` has been consolidated into this package. `MambaSession` and all related types are now exported directly from `@seanhogg/builderforce-memory`.
@@ -698,39 +758,7 @@ BuilderForce Agents gateway
 4. Summary is passed to `ssmSvc.learn()` → WSLA fine-tuning adapts the SSM
 5. On next workflow task, `recallSimilar(taskDescription, 5)` injects relevant memories into the prompt as a `[Memory Context]` block
 
-GPU init is optional: if `@webgpu/node` is unavailable, the service starts in memory-only mode (`gpuAvailable: false`) and SSM inference is skipped. The gateway never crashes due to a missing GPU.
-
----
-
-## Phase Roadmap
-
-### Phase 1 — Foundations
-- Session layer: `Tokenizer` interface + pluggable injection via `MambaSessionOptions.tokenizer`
-- `MemoryStore`: TTL (`ttlMs`), `defaultTtlMs`, `purgeExpired()`, `recallRecent(n)`
-- `MemoryStore`: `FactType`, `tags`, `importance` fields on `MemoryEntry`
-- `MemoryStore`: updated `remember()` accepting `RememberOptions`
-- `InferenceRouter`: `route()` now returns `RoutingDecision` object with `target`, `reason`, `confidence`, `details`
-- `SSMAgent`: `persistHistory` option; `init()` loads `__history__`; `destroy()` saves it
-- `SSMAgent`: fact injection sorted by `importance` descending
-
-### Phase 2 — Semantic Memory
-- `MemoryStore.recallSimilar(query, topK, runtime)` — SSM-embedding cosine recall via an HNSW ANN index (lexical fallback when embeddings are unavailable)
-- `MemoryStore.recallByTag(tag)` — tag-based filtering
-- `MemoryStore.exportAll()` / `importAll(entries, strategy)` — cross-session merge
-
-### Phase 3 — BuilderForce Agents Integration
-- `SsmMemoryService` in `src/infra/ssm-memory-service.ts` — singleton gateway service
-- `server-startup.ts`: `initSsmMemoryService()` on boot; non-fatal GPU fallback
-- `KnowledgeLoopService`: `remember()` + `learn()` on every agent run completion
-- `AgentOrchestrator`: `recallSimilar()` injected as `[Memory Context]` before task dispatch
-
-### Phase 4 — Feedback Loop
-- `DistillationEngine`: `qualityGate` option (`minLength`, `maxPerplexity`)
-- `DistillResult`: `skipped` + `skipReason` fields
-- `DistillationEngine.getLog()` — bounded in-memory `DistillationLog[]`
-- `InferenceRouter`: `RoutingAuditEntry` + `getAuditLog()` — bounded in-memory log
-- `SSMRuntime.getRoutingAuditLog()` — delegates to router
-- `SSMRuntime.getDistillationLog()` — stub; returns empty array (inline engine future work)
+GPU init is optional. The service looks for a module named `@webgpu/node`, which is not on the public npm registry, so without a module of that name it runs in memory-only mode (`gpuAvailable: false`): facts are stored and recalled, and SSM inference is skipped.
 
 ---
 
@@ -802,33 +830,65 @@ try {
 
 ```
 src/
-├── index.ts                          ← package entry + SSM namespace
-├── session/                          ← session layer (absorbed from @seanhogg/mambakit)
-│   ├── session.ts                    ← MambaSession.create() — GPU, tokenizer, model, persistence
-│   ├── tokenizer.ts                  ← Tokenizer interface (pluggable)
-│   ├── presets.ts                    ← MODEL_PRESETS + layer schedule resolution
-│   ├── persistence.ts                ← IndexedDB / download / File System API helpers
-│   ├── streaming.ts                  ← AsyncIterable token streaming
-│   ├── errors.ts                     ← SessionError typed error class
-│   └── index.ts                      ← barrel export
-├── runtime/
-│   └── SSMRuntime.ts                 ← core runtime, owns MambaSession
-├── bridges/
-│   ├── TransformerBridge.ts          ← interface
-│   ├── OpenAIBridge.ts               ← OpenAI chat completions
-│   ├── AnthropicBridge.ts            ← Anthropic Messages API
-│   └── FetchBridge.ts                ← generic OpenAI-compatible endpoint
-├── router/
-│   └── InferenceRouter.ts            ← SSM ↔ transformer routing + audit log
-├── memory/
-│   └── MemoryStore.ts                ← IndexedDB fact store: TTL, tags, importance, export/import
-├── distillation/
-│   └── DistillationEngine.ts         ← online teacher→student distillation + quality gates
-├── agent/
-│   └── SSMAgent.ts                   ← orchestration: history persistence + fact injection
-└── errors/
-    └── SSMError.ts                   ← typed error class
+├── agent/             SSMAgent: history and fact injection
+├── bridges/           Anthropic, OpenAI, Vertex AI and fetch bridges; caching bridges
+├── cache/             Semantic cache and its backends
+├── cognition/         EvermindCognition: write-through beliefs
+├── contract/          Tests that pin the published API
+├── diagnostics/       Stack self-check
+├── distillation/      Teacher-to-student distillation
+├── errors/            SSMError
+├── eval/              Evaluation harness, graders, recall benchmark
+├── evermind/          Project recall, text generation, tool calls
+├── handoff/           Fitting a conversation into another model's window
+├── ingest/            Ingestion pipeline and document parsers
+├── knowledge/         Directory knowledge graph, packs, facts, stores
+├── knowledge-memory/  Document memory with cited context
+├── limbic/            LimbicSession
+├── memory/            MemoryStore
+├── orchestration/     AgentGraph, checkpoints, agent patterns
+├── publish/           Hugging Face and folder export
+├── rag/               EnterpriseRetriever
+├── retrieval/         BM25, fusion, MMR, HNSW, knowledge index
+├── router/            On-device or remote routing
+├── runtime/           SSMRuntime
+├── session/           MambaSession, tokenizer, presets, persistence
+├── similarity/        Similarity primitives
+├── stats/             Calibration, tests, change points
+├── storage/           IndexedDB and file adapters
+├── telemetry/         Tracer, metrics, pricing, exporters
+├── tokens/            Token estimate
+├── tool-contract/     Memory tool schemas
+├── vectorstore/       In-process and REST vector stores
+├── wire/              Streaming, usage and chat client
+├── workflow/          Training workflows and steps
+├── working/           Working memory and code maps
+├── workspace/         `.builderforce/` layout and migrations
+└── index.ts           Package root
 ```
+
+---
+
+## Contract tests
+
+`src/contract/` pins what consumers (agent-tools, the VS Code host, the API) depend on, so a breaking change
+fails memory's own CI before a release rather than in the consumers.
+
+| Test | Pins |
+|---|---|
+| `exports.contract.test.ts` | the exact runtime names of every `package.json` `exports` subpath (`exports.snapshot.json`) |
+| `types.contract.test.ts` | the shapes consumers read (`KnowledgeSnapshot`, `ReviewReport`, `ReviewRun`, `ExtractJob`, `KnowledgeStore`, `LocalSnapshotStore`, `GraphSystem`, …); type-checked by `npm run check:contract-types` |
+| `dist.contract.test.ts` | every `exports` entry has its `import` and `types` file in `dist/` (runs after the build) |
+| `pack.contract.test.ts` | `./knowledge/pack` encodes the same pack to the same bytes and round trips |
+| `regression.*.test.ts` | bugs fixed earlier, one `regression: <what broke>` test each |
+
+**A failing contract test means a consumer-visible change.** Do not just make it green:
+
+1. Decide if the change is intended. If not, fix the code.
+2. If it is, update the contract deliberately: `UPDATE_EXPORTS_SNAPSHOT=1 npm test -- src/contract/exports` rewrites the
+   export snapshot; edit `types.contract.test.ts` for a changed shape.
+3. Note it in the CHANGELOG (under "Breaking" when a name was removed or renamed, or a shape narrowed).
+4. Bump the consumers in the same release.
 
 ---
 
@@ -838,7 +898,6 @@ src/
 
 | @seanhogg/builderforce-memory concept | Builderforce.ai equivalent |
 |---|---|
-| `SSMRuntime` | `AgentRuntime` (browser-native, ties to IDE project) |
 | `DistillationEngine` | LLM-assisted dataset generation → in-browser LoRA training |
 | `MemoryStore` | IndexedDB `MambaAgentState` + `AgentPackage` embedding |
 | `SSMAgent` | Published workforce agent (Workforce Registry) |
