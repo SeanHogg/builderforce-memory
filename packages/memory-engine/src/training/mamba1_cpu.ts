@@ -25,6 +25,7 @@
  *   hCache   (B, L, dInner, dState)
  */
 
+import type { Mamba1Carry } from './cpu_carry.js';
 import {
     linearForward,
     linearBackward,
@@ -143,6 +144,16 @@ export function mamba1CpuForward(
     w: Mamba1CpuWeights,
     dims: Mamba1CpuDims,
 ): Mamba1CpuForwardResult {
+    return forwardMamba1Block(x, w, dims);
+}
+
+/** Internal forward seam. Backpropagation always starts from zero state. */
+export function forwardMamba1Block(
+    x: Float32Array,
+    w: Mamba1CpuWeights,
+    dims: Mamba1CpuDims,
+    carry?: Mamba1Carry,
+): Mamba1CpuForwardResult {
     const { dModel, dState: N, dConv: K, dInner: D, dtRank: R, batch: B, seqLen: L } = dims;
     const M = B * L;
     const P = R + 2 * N;
@@ -175,6 +186,10 @@ export function mamba1CpuForward(
                 let acc = w.bConv[d]!;
                 for (let k = 0; k < K; k++) {
                     if (t >= k) acc += w.wConv[d * K + k]! * xConvIn[(b * L + t - k) * D + d]!;
+                    else if (carry && k - t <= carry.history) {
+                        const row = (b + 1) * (K - 1) + t - k;
+                        acc += w.wConv[d * K + k]! * carry.conv[row * D + d]!;
+                    }
                 }
                 convOut[base + d] = acc;
             }
@@ -231,7 +246,7 @@ export function mamba1CpuForward(
                     const idx = (r * D + d) * N + n;
                     aBar[idx] = ab;
                     bBar[idx] = bb;
-                    const hPrev = t === 0 ? 0 : h[((r - 1) * D + d) * N + n]!;
+                    const hPrev = t === 0 ? (carry?.scan[(b * D + d) * N + n] ?? 0) : h[((r - 1) * D + d) * N + n]!;
                     const hv = ab * hPrev + bb * uv;
                     h[idx] = hv;
                     acc += cRaw[r * N + n]! * hv;
