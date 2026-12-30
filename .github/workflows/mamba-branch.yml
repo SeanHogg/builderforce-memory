@@ -18,6 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: Incremental CPU replay
+            run: node scripts/mamba-incremental-branch.mjs
           - name: Deterministic performance budgets
             agentTools: true
             run: pnpm performance:check .agent-tools
