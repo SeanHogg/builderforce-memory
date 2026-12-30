@@ -58,10 +58,14 @@ your whole memory file into every prompt. That only pays off if recall is
 - Recall ranks by hybrid fusion (BM25 ⊕ optional CPU SSM embedding) and then
   weights by importance (×(0.5+importance)). Old facts are not ranked down;
   `ranking: { recencyHalfLifeDays: 90 }` halves a fact's score every 90 days.
-  Keyword matching ignores function words, and a period in the query ("last week",
+  Keyword matching ignores function words and joins English word forms, and a period in the query ("last week",
   "in March 2024", English only) favours facts written in it.
+  Save conversation turns as `Ann: ...`: a reply is then also found through the message
+  beside it, and turns by a person the query names rank higher. If your users mix people
+  up, pass `ranking: { speakerBoost: 1 }`.
   `createLocalMemoryStoreBackend({ ranking: false })` turns all of these off, and
-  `ranking: { contentTerms: false, timeAware: false, recencyHalfLifeDays: 90 }` restores
+  `ranking: { contentTerms: false, stemTerms: false, contextWeight: 0, speakerBoost: 1,
+  timeAware: false, recencyHalfLifeDays: 90 }` restores
   the ranking of 2026.10.116.
   Overwrite a fact under its own key when it changes: an outdated copy under another
   key ranks level with the new one. The defaults come from the
@@ -367,4 +371,9 @@ transport/backend needs.
 
 ## License
 
-MIT © 2026 Sean Hogg. You may use, change and sell this code. Any copy, or substantial part of it, must keep the copyright notice and permission notice in [LICENSE](./LICENSE).
+MIT © 2026 Sean Hogg. You may use, change and sell this code.
+
+- **If you use the code, attribution is required.** Any copy, or substantial part of it, must keep the copyright notice and permission notice in [LICENSE](./LICENSE).
+- **If you read it and build on its ideas, please credit it** with a link to this project.
+
+[NOTICE.md](./NOTICE.md) has the wording to paste, and credits the work by others that we use.

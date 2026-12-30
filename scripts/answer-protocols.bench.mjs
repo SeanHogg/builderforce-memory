@@ -3,10 +3,14 @@
 //
 // The `official` prompts are from LongMemEval (https://github.com/xiaowu0162/LongMemEval),
 // src/generation/run_generation.py and src/evaluation/evaluate_qa.py.
-// Copyright (c) 2024 Di Wu. MIT License: the notice in ../LICENSE applies to them in the same terms.
+// Copyright (c) 2024 Di Wu. MIT License: see licenses/LongMemEval-LICENSE.txt.
+// See also ../NOTICE.md.
 //
-// The `mem0` prompts are Apache-2.0, so they are not copied here: they are read as text from a pinned
-// commit of https://github.com/mem0ai/memory-benchmarks. That code is never run.
+// The long `mem0` prompts are not copied: they are read as text from a pinned commit of
+// https://github.com/mem0ai/memory-benchmarks. That code is never run. Two short strings, the memory layout,
+// `yesNoVerdict` and the answer-tag stripping are adapted from it. Copyright 2025 Mem0.ai.
+// Apache-2.0: see licenses/Apache-2.0.txt. Changes: rewritten in JavaScript and fitted to this runner.
+// Only for measuring; not in the npm packages.
 
 /** Raise this when a request or a verdict changes meaning: it keeps saved progress from mixing two setups. */
 export const PROTOCOL_VERSION = '1';

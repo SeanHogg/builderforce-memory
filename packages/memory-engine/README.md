@@ -410,7 +410,7 @@ npm run lint    # ESLint
 
 ## Acknowledgements
 
-- **Mamba-3** — Lahoti et al., *Mamba: The Hard Way* (arXiv 2603.15569, ICLR 2026)
+- **Mamba-3** — Lahoti et al., *Mamba-3: Improved Sequence Modeling using State Space Principles* (arXiv 2603.15569, ICLR 2026)
 - **Mamba-2** — Dao & Gu, *Transformers are SSMs* (arXiv 2405.21060, 2024)
 - **Mamba-1** — Gu & Dao, *Mamba: Linear-Time Sequence Modeling with Selective State Spaces* (arXiv 2312.00752, 2023)
 
@@ -445,4 +445,9 @@ Use this engine to build and experiment locally. Use Builderforce.ai to deploy, 
 
 ## License
 
-MIT © 2026 Sean Hogg. You may use, change and sell this code. Any copy, or substantial part of it, must keep the copyright notice and permission notice in [LICENSE](./LICENSE).
+MIT © 2026 Sean Hogg. You may use, change and sell this code.
+
+- **If you use the code, attribution is required.** Any copy, or substantial part of it, must keep the copyright notice and permission notice in [LICENSE](./LICENSE).
+- **If you read it and build on its ideas, please credit it** with a link to this project.
+
+[NOTICE.md](./NOTICE.md) has the wording to paste, and credits the work by others that we use.

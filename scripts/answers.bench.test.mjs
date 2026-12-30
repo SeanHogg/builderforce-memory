@@ -3,8 +3,8 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { fill, loCoMoDate, longMemEvalDate, PROTOCOLS, pythonString } from './answer-protocols.mjs';
-import { gradeAll, loadQuestions, projectTokens, readProgress, recallMemories, summarize, wilson } from './bench-answers.mjs';
+import { fill, loCoMoDate, longMemEvalDate, PROTOCOLS, pythonString } from './answer-protocols.bench.mjs';
+import { gradeAll, loadQuestions, projectTokens, readProgress, recallMemories, summarize, wilson } from './answers.bench.mjs';
 
 const { official, mem0 } = PROTOCOLS;
 const realFetch = globalThis.fetch;

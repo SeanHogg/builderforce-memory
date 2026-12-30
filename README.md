@@ -52,9 +52,9 @@ as local medians, not guarantees: a busy machine can take two to three times as 
 |---|---|---|
 | MCP backend ready with 0 / 500 / 1,000 facts | 53 (52–55) / 78 (75–86) / 101 (88–113) ms | `pnpm bench:startup` |
 | Heap after GC, same sizes | 6.21 / 7.39 / 8.27 MiB | same |
-| Ten most similar pairs among 10,000 / 40,000 cards | 32 (31–63) / 101 (99–157) ms | `node --expose-gc scripts/bench-similar-pairs.mjs` |
-| 5,000 journaled overwrites, in memory | 5.9 (5.3–6.7) ms | `node scripts/bench-file-transaction.mjs` |
-| Right turn in the top five, 1,981 LoCoMo questions, keywords only | 0.528 (0.106 up to 2026.10.116) | `pnpm bench:recall --dataset locomo --download --limit 0` |
+| Ten most similar pairs among 10,000 / 40,000 cards | 32 (31–63) / 101 (99–157) ms | `node --expose-gc scripts/similar-pairs.bench.mjs` |
+| 5,000 journaled overwrites, in memory | 5.9 (5.3–6.7) ms | `node scripts/file-transaction.bench.mjs` |
+| Right turn in the top five, 1,981 LoCoMo questions, keywords only | 0.544 (0.106 up to 2026.10.116) | `pnpm bench:recall --dataset locomo --download --limit 0` |
 | Right session in the top five, 470 LongMemEval questions, keywords only | 0.926 (0.829 up to 2026.10.116) | `pnpm bench:recall --dataset longmemeval --download --limit 0` |
 
 Run `pnpm build` first. Startup is measured with semantic recall disabled; an embedder
@@ -307,9 +307,9 @@ pnpm install          # links workspace packages; memory-engine auto-builds via 
 pnpm build            # builds memory-engine, then memory (order matters — runtime needs core's .d.ts)
 pnpm test             # full suite across engine (jest) + runtime (jest, incl. cognition) + mcp (node:test)
 pnpm bench:startup    # after pnpm build, measure local MCP backend startup with synthetic facts
-node --expose-gc scripts/bench-similar-pairs.mjs   # ten most similar pairs in a synthetic index
-node scripts/bench-file-transaction.mjs            # 5,000 journaled overwrites, no disk I/O
-node scripts/bench-node-storage.mjs                # 40 durable writes from two adapters, then recovery
+node --expose-gc scripts/similar-pairs.bench.mjs   # ten most similar pairs in a synthetic index
+node scripts/file-transaction.bench.mjs            # 5,000 journaled overwrites, no disk I/O
+node scripts/node-storage.bench.mjs                # 40 durable writes from two adapters, then recovery
 pnpm --filter @seanhogg/builderforce-memory-engine bench:adapt   # cost of one learning step
 pnpm performance:check ../Builderforce.ai # after pnpm build, use shared Agent Tools on Node 24+
 pnpm lint
@@ -368,4 +368,9 @@ Open items. Finished ones are in [docs/history.md](docs/history.md).
 
 ## License
 
-MIT © 2026 Sean Hogg. You may use, change and sell this code. Any copy, or substantial part of it, must keep the copyright notice and permission notice in [LICENSE](./LICENSE).
+MIT © 2026 Sean Hogg. You may use, change and sell this code.
+
+- **If you use the code, attribution is required.** Any copy, or substantial part of it, must keep the copyright notice and permission notice in [LICENSE](./LICENSE).
+- **If you read it and build on its ideas, please credit it** with a link to this project.
+
+[NOTICE.md](./NOTICE.md) has the wording to paste, and credits the work by others that we use.

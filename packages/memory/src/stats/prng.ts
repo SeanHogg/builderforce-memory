@@ -1,7 +1,8 @@
 /**
  * Deterministic seeded PRNG for the stats module (PRD 41 Part D, D13/B8): every
  * stochastic routine here draws from THIS generator, seeded by the caller, so the
- * same inputs give byte-identical outputs on any machine. Algorithm: xoshiro128**.
+ * same inputs give byte-identical outputs on any machine. Algorithm: xoshiro128**
+ * by David Blackman and Sebastiano Vigna (public domain).
  */
 
 export type Rng = () => number;

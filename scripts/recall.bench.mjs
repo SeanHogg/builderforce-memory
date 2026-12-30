@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { compareRecallBaseline, fromLoCoMo, fromLongMemEval, runRecallBenchmark, toRecallBaseline } from '../packages/memory/dist/eval/index.js';
 import { percentile } from '../packages/memory/dist/telemetry/index.js';
-import { BASELINES_DIR, datasetFile, groupByScope, openStore, sample } from './bench-data.mjs';
-import { createEndpointEmbedder } from './bench-embedder.mjs';
+import { BASELINES_DIR, datasetFile, groupByScope, openStore, sample } from './data.bench.mjs';
+import { createEndpointEmbedder } from './embedder.bench.mjs';
 
 const DATASETS = {
     longmemeval: {
@@ -40,16 +40,18 @@ const RANKINGS = {
 const NO_DECAY = { recencyHalfLifeDays: 0 };
 const BASE = 'current';
 const BASE_NO_DECAY = 'current, no decay';
+const MCP_DEFAULT = '+time +stems +context +speaker, no decay';
 const REFERENCES = {
     [BASE_NO_DECAY]: { ...CURRENT, ...NO_DECAY },
     '+time, no decay': { ...RANKINGS['+time'], ...NO_DECAY },
     '+terms, no decay': { ...RANKINGS['+content-terms'], ...NO_DECAY },
     '+time +terms, no decay': { ...RANKINGS['+time +terms'], ...NO_DECAY },
+    [MCP_DEFAULT]: { ...RANKINGS['+time +terms'], ...NO_DECAY, stemTerms: true, contextWeight: 0.5, speakerBoost: 1.25 },
     'all, no decay': { ...RANKINGS.all, ...NO_DECAY },
 };
 
-/** The rankings also measured with embeddings: the MCP default, and the same without its two signals. */
-const EMBEDDED = [BASE_NO_DECAY, '+time +terms, no decay'];
+/** The rankings also measured with embeddings: the MCP default, the one before it, and neither's signals. */
+const EMBEDDED = [BASE_NO_DECAY, '+time +terms, no decay', MCP_DEFAULT];
 
 /** The rule a signal must pass to be on by default (docs/memory-benchmarks.md). */
 const MAX_DROP = 0.005;

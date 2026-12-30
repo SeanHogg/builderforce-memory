@@ -18,8 +18,8 @@ Run `pnpm build` first. The performance scan requires Node 22.15 or later and th
 - `pnpm performance:check` runs the deterministic runtime checks in CI and locally. Use Node 24 and a fresh build. Supply a checkout with the shared runtime scanner using `pnpm performance:check ../Builderforce.ai`. CI checks out a pinned revision of the shared scan directory.
 - `node scripts/performance-findings.mjs` combines the runtime checks with nine Run Delta rules over `packages/*/src/**/*.ts` excluding `*.test.ts`. It uses the default registries, an empty before map and the full source set marked changed. It exits unsuccessfully if any finding remains.
 - `pnpm bench:startup` measures five fresh processes per snapshot size with semantic recall disabled. The heap measurement follows a forced garbage collection.
-- `node scripts/bench-file-transaction.mjs` times 5,000 journaled overwrites and reverse-order acknowledgement. The median covers three fresh in-memory documents and excludes disk I/O.
-- `node scripts/bench-node-storage.mjs` opens two native adapters on one temporary file, verifies 40 durable writes and checks recovery from a torn main file. It exercises the default Node promises implementation.
+- `node scripts/file-transaction.bench.mjs` times 5,000 journaled overwrites and reverse-order acknowledgement. The median covers three fresh in-memory documents and excludes disk I/O.
+- `node scripts/node-storage.bench.mjs` opens two native adapters on one temporary file, verifies 40 durable writes and checks recovery from a torn main file. It exercises the default Node promises implementation.
 
 ## Runtime checks for agents
 
@@ -85,13 +85,13 @@ Startup rises by roughly 25 ms for each 500 facts. The lookup with 0 facts is a 
 | 64 | 2,312 | 38 ms (37–38) | 65 ms (65–66) |
 | 128 | 2,312 | 36 ms (35–38) | 62 ms (61–66) |
 
-These rows come from `node packages/memory-engine/scripts/bench-adaptation.mjs --windows=32,64,128 --epochs=1 --skips=0`. `pnpm --filter @seanhogg/builderforce-memory-engine bench:adapt` runs the full default grid.
+These rows come from `node packages/memory-engine/scripts/adaptation.bench.mjs --windows=32,64,128 --epochs=1 --skips=0`. `pnpm --filter @seanhogg/builderforce-memory-engine bench:adapt` runs the full default grid.
 
 ## Exact similarity search
 
 For large indexes, the search records each node's position in each completed blocking table. Positions include padding between buckets so a distance check identifies pairs already scored. This replaces a set with one entry per candidate pair.
 
-Run `node --expose-gc scripts/bench-similar-pairs.mjs` after building the memory package. The benchmark requests ten results from deterministic 32-dimensional codes. These local medians come from five runs per version on Node 26.13.0, alternating the old implementation (`5a4627f`) with the new one on the same inputs.
+Run `node --expose-gc scripts/similar-pairs.bench.mjs` after building the memory package. The benchmark requests ten results from deterministic 32-dimensional codes. These local medians come from five runs per version on Node 26.13.0, alternating the old implementation (`5a4627f`) with the new one on the same inputs.
 
 | Cards | Old time | New time | Old extra memory | New extra memory |
 | ---: | ---: | ---: | ---: | ---: |

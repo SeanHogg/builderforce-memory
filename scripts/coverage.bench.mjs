@@ -3,20 +3,24 @@
 // EVERY labeled source is in the first five results. Calls no language model.
 //
 // Their method: https://github.com/rohitg00/agentmemory/blob/HEAD/docs/benchmarks/2026-12-15-retrieval.md
+//
+// `normalize`, `coversAll`, `turnTime`, `loCoMoCases` and the input digest are adapted from agentmemory,
+// scripts/benchmark-passages.ts. Copyright 2026 Rohit Ghumare. Apache-2.0: see licenses/Apache-2.0.txt.
+// Changes: rewritten in JavaScript and fitted to this runner. Only for measuring; not in the npm packages.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { fromLongMemEval } from '../packages/memory/dist/eval/index.js';
 import { DEFAULT_RECALL_RANKING } from '../packages/memory-mcp/dist/index.js';
-import { datasetFile, groupByScope, openStore } from './bench-data.mjs';
-import { createEndpointEmbedder } from './bench-embedder.mjs';
-import { wilson } from './bench-answers.mjs';
+import { datasetFile, groupByScope, openStore } from './data.bench.mjs';
+import { createEndpointEmbedder } from './embedder.bench.mjs';
+import { wilson } from './answers.bench.mjs';
 
 const TOP = 5;
 const ADVERSARIAL = 5;
-/** The MCP defaults. With embeddings, exact search: the vector index is rebuilt for every query, about 100 times slower. */
-const RANKING = { ...DEFAULT_RECALL_RANKING, annThreshold: Infinity };
+/** Tuning uses the even groups only, so the odd ones can judge the result. */
+const SPLITS = { all: () => true, dev: i => i % 2 === 0, test: i => i % 2 === 1 };
 /** Their digest of the questions, turns and evidence. A match proves both runs had the same input. */
 const LOCOMO_INPUT_SHA256 = '9f710ea4345813015ed84db1fba326e0984a05f95fd7b2b9d1576dae9d99af67';
 
@@ -83,13 +87,26 @@ const DATASETS = {
     },
 };
 
-async function measure(groups, runtime) {
+/** The share of the question groups (a LoCoMo conversation, a LongMemEval question) that `split` names. */
+export function splitGroups(groups, split) {
+    if (!Object.hasOwn(SPLITS, split)) throw new Error(`--split must be one of: ${Object.keys(SPLITS).join(', ')}`);
+    return groups.filter((_, i) => SPLITS[split](i));
+}
+
+/** The MCP defaults, with the ranking options in `json` over them. */
+function rankingFrom(json) {
+    const options = JSON.parse(json);
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) throw new Error('--set must be a JSON object');
+    return { ...DEFAULT_RECALL_RANKING, ...options };
+}
+
+async function measure(groups, runtime, ranking) {
     let hits = 0, total = 0;
     for (const { docs, questions } of groups) {
         await runtime?.warm([...docs.map(doc => doc.text), ...questions.map(({ query }) => query)]);
         const store = await openStore(docs);
         for (const { query, askedAt, found } of questions) {
-            const result = await store.recallRanked(query, TOP, runtime, { ...RANKING, now: askedAt });
+            const result = await store.recallRanked(query, TOP, runtime, { ...ranking, now: askedAt });
             // The store falls back to keywords when an embedding fails, which would mislabel the score.
             if (runtime && result.method !== 'embedding') throw new Error(`Ranked by ${result.method}, not by embeddings`);
             hits += found(result.hits.map(({ entry }) => entry)) ? 1 : 0;
@@ -104,13 +121,19 @@ async function measure(groups, runtime) {
 async function main() {
     const { values } = parseArgs({ options: {
         dataset: { type: 'string' }, download: { type: 'boolean' },
+        split: { type: 'string', default: 'all' }, set: { type: 'string', default: '{}' },
         'embed-model': { type: 'string' }, 'embed-url': { type: 'string', default: 'http://localhost:11434/v1' },
     } });
     if (!Object.hasOwn(DATASETS, values.dataset ?? '')) throw new Error(`--dataset must be one of: ${Object.keys(DATASETS).join(', ')}`);
+    const ranking = rankingFrom(values.set);
     const rows = JSON.parse(readFileSync(await datasetFile(values.dataset, values), 'utf8'));
     const model = values['embed-model'];
     const runtime = model && createEndpointEmbedder({ baseUrl: values['embed-url'], model, maxChars: 6000 });
-    console.log({ dataset: values.dataset, top: TOP, embedder: model ?? 'none', ...await measure(DATASETS[values.dataset](rows), runtime) });
+    const groups = splitGroups(DATASETS[values.dataset](rows), values.split);
+    console.log({
+        dataset: values.dataset, split: values.split, ranking, top: TOP, embedder: model ?? 'none',
+        ...await measure(groups, runtime, ranking),
+    });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

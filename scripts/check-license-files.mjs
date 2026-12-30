@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Licence guard: every package.json that can be published declares MIT and has the root LICENSE beside it, word for
- * word (line endings aside), and the root text is the pinned one. One `git ls-files`, each file read once.
+ * Licence guard: every package.json that can be published declares MIT, has the root LICENSE and NOTICE.md beside it,
+ * word for word (line endings aside), and ships the notice. The root LICENSE is the pinned one. One `git ls-files`,
+ * each file read once.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -12,9 +13,16 @@ import { fileURLToPath } from "node:url";
 /** sha256 of the root LICENSE with LF line endings: changing the licence means changing this too. */
 export const ROOT_LICENSE_SHA256 = "15a9fcb4b73240d97f28c505842dff8112669d38355e15bf8a2cb0ba98e56fc8";
 
-/** What is wrong with a repo's licence files. `files`: tracked paths; `read`: a file's text, `null` when absent. */
+/** What is wrong with a repo's licence and notice files. `files`: tracked paths; `read`: a file's text, `null` when absent. */
 export function licenseProblems(files, read) {
   const problems = [];
+  const notice = read("NOTICE.md")?.replaceAll("\r\n", "\n") ?? null;
+  if (notice === null) problems.push("NOTICE.md is missing");
+  const checkNotice = (dir) => {
+    const text = read(`${dir}NOTICE.md`);
+    if (text === null) problems.push(`${dir}NOTICE.md is missing`);
+    else if (notice !== null && text.replaceAll("\r\n", "\n") !== notice) problems.push(`${dir}NOTICE.md differs from the root one`);
+  };
   const check = (dir) => {
     const text = read(`${dir}LICENSE`);
     const hash = text === null ? null : createHash("sha256").update(text.replaceAll("\r\n", "\n")).digest("hex");
@@ -28,7 +36,11 @@ export function licenseProblems(files, read) {
     if (manifest.private === true) continue;
     if (manifest.license !== "MIT") problems.push(`${file}: "license" is ${JSON.stringify(manifest.license) ?? "absent"}, not "MIT"`);
     const dir = file.slice(0, -"package.json".length);
-    if (dir) check(dir);
+    if (dir) {
+      check(dir);
+      checkNotice(dir);
+    }
+    if (Array.isArray(manifest.files) && !manifest.files.includes("NOTICE.md")) problems.push(`${file}: "files" leaves out NOTICE.md`);
   }
   return problems;
 }

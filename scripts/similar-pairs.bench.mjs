@@ -1,4 +1,4 @@
-// After pnpm build, run with node --expose-gc scripts/bench-similar-pairs.mjs.
+// After pnpm build, run with node --expose-gc scripts/similar-pairs.bench.mjs.
 // Synthetic, deterministic compacted state isolates candidate generation and ranking.
 import { similarPairSteps } from '../packages/memory/dist/retrieval/knowledge-index/pairs.js';
 import { createHash } from 'node:crypto';

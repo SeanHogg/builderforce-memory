@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * scripts/bench-adaptation.mjs — run the adaptation-cost benchmark and print the
+ * scripts/adaptation.bench.mjs — run the adaptation-cost benchmark and print the
  * table.
  *
  *   pnpm --filter @seanhogg/builderforce-memory-engine bench:adapt
- *   node scripts/bench-adaptation.mjs --requests=8 --windows=64 --epochs=1,2
+ *   node scripts/adaptation.bench.mjs --requests=8 --windows=64 --epochs=1,2
  *
  * Defaults bracket the on-prem settings the host actually runs (64-token windows,
  * one epoch per contribution). Numbers are wall-clock on THIS machine; the

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { coversAll, loCoMoCases } from './bench-coverage.mjs';
+import { coversAll, loCoMoCases, splitGroups } from './coverage.bench.mjs';
 
 test('a question counts only when every source is found in full, whatever the spacing', () => {
     assert.equal(coversAll(['Ann: I moved  to\nOslo', 'Bob: nice'], ['Ann: I moved to Oslo', 'Bob: nice']), true);
@@ -21,4 +21,12 @@ test('LoCoMo leaves out adversarial questions and those with missing or unknown 
     assert.equal(id, 'c1');
     assert.deepEqual(sessions[0][1][0], { content: 'Ann: Look [shares an image: a cat]', role: 'user', timestamp: Date.UTC(2023, 4, 8, 13, 56) });
     assert.deepEqual(questions, [['c1:0', 'Both?', ['Ann: Look [shares an image: a cat]', 'Bob: Nice']]]);
+});
+
+test('dev and test share no group and together are all of them, in order', () => {
+    const groups = ['a', 'b', 'c', 'd', 'e'];
+    assert.deepEqual(splitGroups(groups, 'dev'), ['a', 'c', 'e']);
+    assert.deepEqual(splitGroups(groups, 'test'), ['b', 'd']);
+    assert.deepEqual(splitGroups(groups, 'all'), groups);
+    assert.throws(() => splitGroups(groups, 'train'), /--split must be one of/);
 });

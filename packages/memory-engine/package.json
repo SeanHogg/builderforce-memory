@@ -32,12 +32,13 @@
     "dist",
     "src",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE.md"
   ],
   "scripts": {
     "build": "tsc",
     "serve": "node serve.js",
-    "bench:adapt": "npm run build && node scripts/bench-adaptation.mjs",
+    "bench:adapt": "npm run build && node scripts/adaptation.bench.mjs",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
     "lint": "eslint src/ tests/",
     "prepare": "npm run build",

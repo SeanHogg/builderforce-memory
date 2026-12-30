@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { createEndpointEmbedder } from './bench-embedder.mjs';
+import { createEndpointEmbedder } from './embedder.bench.mjs';
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });

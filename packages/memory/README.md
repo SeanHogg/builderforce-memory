@@ -525,6 +525,10 @@ that was already overwritten.
 |---|---|
 | `importanceWeight`, `recencyHalfLifeDays` | Weight by importance, and decay older facts |
 | `contentTerms` | Keyword matching ignores function words ("what", "the") and folds plurals |
+| `stemTerms` | As `contentTerms`, and joins English word forms ("moved", "moving") |
+| `contextWeight` | Lends a conversation turn (`Ann: ...`) this share of the best score of the turns written just before and after it, up to 30 minutes away. Other facts are left alone |
+| `speakerBoost` | Multiplies the score of turns spoken by someone the query names. Questions that name the wrong person then [find less](../../docs/memory-benchmarks.md#what-the-speaker-boost-costs) |
+| `fusion: 'relative'` | Scales keyword and embedding scores to each query's own range before adding them |
 | `timeAware` | Reads a period in the query ("last week", "in March 2024", "since 2023") and favours facts written in it, without decay. English only. A boost, not a filter |
 | `entityWeight` | Links facts by the names they share, one hop from the query. It lowered recall on LongMemEval, so measure it on your data |
 | `asOf` | Ranks the facts as they were at a time |
@@ -963,4 +967,9 @@ fails memory's own CI before a release rather than in the consumers.
 
 ## License
 
-MIT © 2026 Sean Hogg. You may use, change and sell this code. Any copy, or substantial part of it, must keep the copyright notice and permission notice in [LICENSE](./LICENSE).
+MIT © 2026 Sean Hogg. You may use, change and sell this code.
+
+- **If you use the code, attribution is required.** Any copy, or substantial part of it, must keep the copyright notice and permission notice in [LICENSE](./LICENSE).
+- **If you read it and build on its ideas, please credit it** with a link to this project.
+
+[NOTICE.md](./NOTICE.md) has the wording to paste, and credits the work by others that we use.

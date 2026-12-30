@@ -14,8 +14,8 @@ import { mapWithConcurrency } from '../packages/memory/dist/ingest/index.js';
 import { estimateTokens } from '../packages/memory/dist/tokens/index.js';
 import { chatComplete, ChatCompletionError, readUsageFields } from '../packages/memory/dist/wire/index.js';
 import { DEFAULT_RECALL_RANKING } from '../packages/memory-mcp/dist/index.js';
-import { outputLimit, PROTOCOL_VERSION, PROTOCOLS } from './answer-protocols.mjs';
-import { BASELINES_DIR, DATA_DIR, DATASET_SOURCES, datasetFile, download, groupByScope, openStore, sample, sha256Of } from './bench-data.mjs';
+import { outputLimit, PROTOCOL_VERSION, PROTOCOLS } from './answer-protocols.bench.mjs';
+import { BASELINES_DIR, DATA_DIR, DATASET_SOURCES, datasetFile, download, groupByScope, openStore, sample, sha256Of } from './data.bench.mjs';
 
 const OPENAI_URL = 'https://api.openai.com/v1';
 const MAX_ATTEMPTS = 5;
