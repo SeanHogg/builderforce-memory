@@ -1,3 +1,4 @@
+import { yieldToEventLoop } from '../src/knowledge/cooperative.js';
 import { jest } from '@jest/globals';
 import { createMamba1Checkpoint, cpuModelBackward, zeroCpuModelGrads } from '@seanhogg/builderforce-memory-engine';
 import { MambaSession } from '../src/session/session.js';
@@ -104,6 +105,16 @@ test('regression: buffered decoding joins split tokens when a tokenizer has no i
         decode: (ids: number[]) => ids.length === 4 ? '💬' : '�',
     };
     const options = { ...opts, cpuReplay: { ...cpuReplay, tokenizer: codec } };
-    expect(await collect(MambaSession.cpu.completeStream('a', options))).toBe('💬');
+    const { completeStream } = MambaSession.cpu;
+    expect(await collect(completeStream('a', options))).toBe('💬');
     expect(await MambaSession.cpu.complete('a', options)).toBe('💬');
+});
+
+test.each([1, 140])('regression: a host event cancels CPU work during decode or prompt processing (%i IDs)', async length => {
+    const controller = new AbortController();
+    const cancel = yieldToEventLoop().then(() => controller.abort());
+    const options = { ...opts, maxNewTokens: 64, cpuReplay: { ...cpuReplay, signal: controller.signal } };
+    await expect(MambaSession.cpu.complete('a'.repeat(length), options)).rejects.toThrow();
+    await cancel;
+    expect(await MambaSession.cpu.complete('abc', opts)).toBe('bbbb');
 });
