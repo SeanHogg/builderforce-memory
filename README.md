@@ -62,9 +62,28 @@ adds time. The pairs benchmark uses synthetic 32-dimensional codes, and the over
 exclude disk I/O. The full results, including durable writes and adaptation cost, are in
 [docs/performance-review.md](docs/performance-review.md#current-results-2026-12-29).
 
-The recall rows are retrieval scores, not the answer accuracy that Mem0, Zep and Hindsight publish.
-[How it compares](docs/memory-comparison.md) with those three, agentmemory, Graphiti, Letta and Cognee has the
-same-test scores and helps you pick one. The method is in [memory benchmarks](docs/memory-benchmarks.md).
+### Against other memory products
+
+**BuilderForce Memory has the highest score of six products on the same LoCoMo test**, statistically tied with
+agentmemory and ahead of the other four. The score is the share of 1,531 questions where every turn needed
+for the answer is in the first five results, with no language model.
+
+| Compared with | BuilderForce Memory | Other product | Winner |
+|---|---:|---:|---|
+| agentmemory 0.9.37 | 58.13% | 56.11% | Tie: within the margin of error |
+| Mem0 2.2.1 | 58.13% | 53.69% | **BuilderForce, 1.08×** |
+| Supermemory Local 0.0.9 | 58.13% | 44.42% | **BuilderForce, 1.31×** |
+| LangGraph `InMemoryStore` | 58.13% | 43.83% | **BuilderForce, 1.33×** |
+| Hindsight 1.3.2 | 58.13% | 22.86% | **BuilderForce, 2.54×** |
+
+On LongMemEval, BuilderForce Memory (85.96% of 470 questions) and agentmemory (87.02%) are also tied.
+
+We ran only our own rows. The others are
+[published by agentmemory](https://github.com/rohitg00/agentmemory/blob/HEAD/docs/benchmarks/2026-12-15-retrieval.md),
+which ran the other products in reduced local setups, so their full versions may do better. These are retrieval
+scores, not the answer accuracy that Mem0, Zep and Hindsight publish. Both we and agentmemory tuned on LoCoMo.
+[How it compares](docs/memory-comparison.md) has the limits of the test, the features and help picking one. The
+method is in [memory benchmarks](docs/memory-benchmarks.md).
 
 Model quality and token savings in live use have no published result yet.
 
