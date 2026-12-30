@@ -1,6 +1,6 @@
 # Changelog — @seanhogg/builderforce-memory
 
-## Unreleased
+## 2026.10.117
 
 - Keep what an overwrite replaces: `MemoryStore({ historyLimit })`, `recallHistory(key)`, and `recallRanked(…, { asOf })` for the facts as they were at a past time. Off by default. `forget` deletes the history too.
 - New opt-in ranking options: `contentTerms` (ignore function words), `timeAware` (favour the period the query asks about), `entityWeight` (link facts by shared names) and `maxTokens` (recall by token budget).
