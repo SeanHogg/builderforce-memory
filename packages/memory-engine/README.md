@@ -43,6 +43,35 @@ Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([
 
 Mamba-1 checkpoints load unchanged. `MambaBlock` is a deprecated alias of `Mamba1Block`.
 
+### Incremental CPU replay
+
+Use `createMamba1Checkpoint` with a verified, trained Mamba-1 checkpoint and its tokenizer.
+The host authenticates the tenant and project, binds each stream to a revision, and supplies
+the matching token IDs. Open a new session on project, stream, tokenizer or checkpoint changes.
+
+```ts
+import { createMamba1Checkpoint } from '@seanhogg/builderforce-memory-engine';
+
+const checkpoint = createMamba1Checkpoint(modelRevision, dimensions, trainedWeights);
+const scope = { tenant, project, stream, modelRevision };
+const session = checkpoint.open(scope);
+const firstLogits = session.advance(scope, promptIds);
+const nextLogits = session.advance(scope, followUpIds);
+session.reset(scope);
+```
+
+Use at most 64 token positions per call across all lanes. For a batch, pass the lane count to
+`open(scope, batch)` and keep lane order fixed. Each call accepts a rectangular batch-major chunk
+and returns batch-major logits. The checkpoint copies its tensors once. Each active session retains
+`4 × batch × numLayers × dInner × (dConv - 1 + dState)` bytes in state buffers, independent of the
+history length. This excludes checkpoint weights, JavaScript objects, transient activations and logits.
+Budget for one complete copy of the checkpoint tensors in addition to the caller’s original
+weights. Per chunk, the reference CPU kernel still computes three scan arrays of
+`batch × chunkLength × dInner × dState` floats per layer and returns
+`batch × chunkLength × vocabSize` logits. Use smaller chunks to reduce temporary allocations.
+The session has no persistence and makes no changes to project facts or retrieval. Keep the original
+evidence available for citations and replay.
+
 ---
 
 ## Key Features

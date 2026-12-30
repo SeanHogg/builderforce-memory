@@ -14,6 +14,7 @@
  * pairs each parameter with its OWN gradient.
  */
 
+import { nextCarry, type Mamba1Carry } from './cpu_carry.js';
 import {
     linearForward,
     rmsNormForward,
@@ -21,6 +22,7 @@ import {
     RMSNORM_EPS,
 } from './cpu_ops.js';
 import {
+    forwardMamba1Block,
     mamba1CpuForward,
     mamba1CpuBackward,
     zeroMamba1Grads,
@@ -93,15 +95,7 @@ export function zeroCpuModelGrads(dims: CpuModelDims): CpuModelGrads {
 
 /** Flatten a {@link CpuModelGrads} into the `parameters()` naming the optimizer uses. */
 export function toNamedGrads(g: CpuModelGrads): Map<string, Float32Array> {
-    const out = new Map<string, Float32Array>();
-    out.set('embedding', g.embedding);
-    for (let i = 0; i < g.layers.length; i++) {
-        const lg = g.layers[i]!;
-        for (const name of MAMBA1_PARAM_NAMES) out.set(`layer${i}.${name}`, lg[name]);
-    }
-    out.set('final_norm', g.finalNorm);
-    out.set('lm_head_bias', g.lmHeadBias);
-    return out;
+    return namedWeights(g);
 }
 
 /** The model's tensors keyed the same way — the inverse of {@link cpuWeightsFromNamed}. */
@@ -168,6 +162,7 @@ function forwardInternal(
     seqLen: number,
     /** Drop each layer's activation cache after use — see {@link CpuBackwardOptions}. */
     checkpointed = false,
+    stream?: Mamba1Carry[],
 ): ModelCache {
     const { vocabSize, dModel } = dims;
     const M = batch * seqLen;
@@ -188,13 +183,14 @@ function forwardInternal(
     const hiddenIn: Float32Array[] = [];
     const layerCaches: Mamba1CpuCache[] = [];
     for (let i = 0; i < dims.numLayers; i++) {
-        hiddenIn.push(hidden);
-        const { output, cache } = mamba1CpuForward(hidden, w.layers[i]!, blockDims);
+        if (!stream) hiddenIn.push(hidden);
+        const { output, cache } = forwardMamba1Block(hidden, w.layers[i]!, blockDims, stream?.[i]);
         // Under activation checkpointing only the layer INPUTS are retained; each
         // layer's cache is recomputed from its input when its backward runs. Memory
         // drops from O(layers) caches to one, at the cost of a second forward per
         // layer — gradients are numerically identical either way.
-        if (!checkpointed) layerCaches.push(cache);
+        if (stream) stream[i] = nextCarry(blockDims, cache, stream[i]);
+        else if (!checkpointed) layerCaches.push(cache);
         hidden = output;
     }
 
@@ -219,6 +215,17 @@ export function cpuModelForward(
     seqLen: number,
 ): Float32Array {
     return forwardInternal(tokenIds, w, dims, batch, seqLen).logits;
+}
+
+/** Internal streamed inference. Replace each carry in the caller's staged array. */
+export function forwardCpuChunk(
+    tokenIds: ArrayLike<number>,
+    weights: CpuModelWeights,
+    dims: CpuModelDims,
+    batch: number,
+    staged: Mamba1Carry[],
+): Float32Array {
+    return forwardInternal(tokenIds, weights, dims, batch, tokenIds.length / batch, false, staged).logits;
 }
 
 /** Mean next-token cross-entropy over the sequence — the trainer's loss. */

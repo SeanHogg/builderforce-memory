@@ -13,7 +13,9 @@
  * divergence between forward and backward fails here immediately.
  */
 
+import { createMamba1Checkpoint, MAX_MAMBA1_CHUNK_POSITIONS } from '../src/training/cpu_session';
 import {
+    cpuModelForward,
     cpuModelBackward,
     cpuModelLoss,
     zeroCpuModelGrads,
@@ -302,5 +304,81 @@ describe('cpuModelBackward · directional derivative over ALL parameters', () =>
             if (Math.abs(corrupted[i]! - fd) > gradTolerance(corrupted[i]!, fd)) { detected = true; break; }
         }
         expect(detected).toBe(true);
+    });
+});
+
+describe('regression: incremental Mamba-1 CPU working memory', () => {
+    const scope = { tenant: 'team', project: 'migration', stream: 'thread', modelRevision: 'step-1' };
+    function trained(dims = DIMS) {
+        const weights = makeWeights(7, dims);
+        const { grads } = cpuModelBackward(TOKENS, TARGETS, weights, dims, BATCH, SEQLEN);
+        for (const [name, tensor] of namedTensors(weights)) {
+            const grad = grads.get(name)!;
+            for (let i = 0; i < tensor.length; i++) tensor[i] = tensor[i]! - 0.01 * grad[i]!;
+        }
+        return weights;
+    }
+
+    test.each([1, 3, 8])('the split logits equal one full pass, dConv=%i', (dConv) => {
+        const dims = { ...DIMS, dConv };
+        const weights = trained(dims);
+        const checkpoint = createMamba1Checkpoint(scope.modelRevision, dims, weights);
+        const full = cpuModelForward(TOKENS, weights, dims, BATCH, SEQLEN);
+        const session = checkpoint.open(scope);
+        for (let i = 1; i < SEQLEN; i++) {
+            const prefix = session.advance(scope, TOKENS.slice(0, i));
+            const suffix = session.advance(scope, TOKENS.slice(i));
+            expect([...prefix, ...suffix]).toEqual([...full]);
+            expect(session.length).toBe(SEQLEN);
+            session.reset(scope);
+            expect(session.length).toBe(0);
+            expect(session.stateBytes).toBe(0);
+        }
+        for (let i = 0; i < SEQLEN; i++) {
+            expect(session.advance(scope, [TOKENS[i]!])).toEqual(full.slice(i * dims.vocabSize, (i + 1) * dims.vocabSize));
+        }
+    });
+
+    test('batch lanes retain separate histories across tiny chunks, with fixed storage', () => {
+        const weights = trained();
+        const session = createMamba1Checkpoint(scope.modelRevision, DIMS, weights).open(scope, 2);
+        const full = cpuModelForward([...TOKENS, ...TARGETS], weights, DIMS, 2, SEQLEN);
+        const bytes = 4 * 2 * DIMS.numLayers * DIMS.dInner * (DIMS.dState + DIMS.dConv - 1);
+        for (let i = 0; i < SEQLEN; i++) {
+            const step = session.advance(scope, [TOKENS[i]!, TARGETS[i]!]);
+            for (const lane of [0, 1]) {
+                const v = DIMS.vocabSize;
+                const start = (lane * SEQLEN + i) * v;
+                expect(step.slice(lane * v, (lane + 1) * v)).toEqual(full.slice(start, start + v));
+            }
+            expect(session.stateBytes).toBe(bytes);
+        }
+        for (let i = 0; i < 256; i++) session.advance(scope, [i % 7, (i + 1) % 7]);
+        expect(session.length).toBe(SEQLEN + 256);
+        expect(session.stateBytes).toBe(bytes);
+        expect(() => session.advance(scope, [0])).toThrow();
+    });
+
+    test('rejects other scopes and malformed input without advancing or leaking across sessions', () => {
+        const weights = trained();
+        const logits = cpuModelForward(TOKENS, weights, DIMS, BATCH, SEQLEN);
+        const model = createMamba1Checkpoint(scope.modelRevision, DIMS, weights);
+        weights.embedding.fill(NaN);
+        expect(() => createMamba1Checkpoint(scope.modelRevision, DIMS, weights)).toThrow();
+        expect(() => createMamba1Checkpoint(scope.modelRevision, { ...DIMS, dInner: 2 }, trained())).toThrow();
+        expect(() => model.open({ ...scope, modelRevision: 'step-2' })).toThrow();
+        const session = model.open(scope);
+        session.advance(scope, TOKENS.slice(0, 2));
+        for (const key of Object.keys(scope)) {
+            const other = { ...scope, [key]: 'different' };
+            expect(() => session.advance(other, [0])).toThrow(/scope/);
+            expect(() => session.reset(other)).toThrow(/scope/);
+        }
+        for (const ids of [[], [NaN], [0.5], [-1], [DIMS.vocabSize], new Uint32Array(MAX_MAMBA1_CHUNK_POSITIONS + 1)]) {
+            expect(() => session.advance(scope, ids)).toThrow();
+        }
+        expect(session.length).toBe(2);
+        expect(model.open(scope).advance(scope, TOKENS)).toEqual(logits);
+        expect(session.advance(scope, TOKENS.slice(2))).toEqual(logits.slice(2 * DIMS.vocabSize));
     });
 });
