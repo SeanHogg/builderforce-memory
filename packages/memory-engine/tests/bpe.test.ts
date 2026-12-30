@@ -294,3 +294,13 @@ test('loadHuggingFace rejects a spec missing vocab or merges', () => {
     expect(() => t.loadHuggingFace({ model: { merges: [] } })).toThrow(/vocab/);
     expect(() => t.loadHuggingFace({ model: { vocab: { a: 0 } } })).toThrow(/merges/);
 });
+
+test('regression: a byte-level decoder preserves UTF-8 split across token boundaries', () => {
+    const tokenizer = new BPETokenizer();
+    tokenizer.train('hello', { numMerges: 0 });
+    const text = 'é 💬 漢';
+    const ids = tokenizer.encode(text);
+    const decoder = tokenizer.createDecoder();
+    expect(ids.map(id => decoder.push(id)).join('') + decoder.finish()).toBe(text);
+    expect(tokenizer.decode(ids)).toBe(text);
+});

@@ -48,6 +48,7 @@ import {
     saveViaFileSystemAPI,
     loadViaFileSystemAPI,
 } from './persistence.js';
+import { cpuCompletion, type CpuReplay } from './cpuCompletion.js';
 import { tokenStream } from './streaming.js';
 
 // ── Public type definitions ────────────────────────────────────────────────────
@@ -150,6 +151,8 @@ export interface MambaSessionOptions {
 }
 
 export interface CompleteOptions {
+    /** Explicit local CPU checkpoint. Never routed to the optional remote bridge. */
+    cpuReplay?: CpuReplay;
     maxNewTokens? : number;   // Default: 200
     temperature?  : number;   // Default: 0.8
     topK?         : number;   // Default: 50
@@ -245,6 +248,8 @@ const RETRY_BACKOFF_FACTOR = 2;
 export type GpuMode = 'webgpu' | 'cpu-fallback';
 
 export class MambaSession {
+    /** CPU-only entry points, independent of WebGPU initialisation. */
+    static readonly cpu: typeof cpuCompletion = cpuCompletion;
     private _device     : GPUDevice;
     private _tokenizer  : BPETokenizer;
     private _model      : HybridMambaModel;
@@ -470,6 +475,7 @@ export class MambaSession {
 
     async complete(prompt: string, options: CompleteOptions = {}): Promise<string> {
         this._assertNotDestroyed();
+        if (options.cpuReplay !== undefined) return cpuCompletion.complete(prompt, { ...options, cpuReplay: options.cpuReplay });
 
         const {
             maxNewTokens = 200,
@@ -495,6 +501,10 @@ export class MambaSession {
         options: CompleteOptions = {},
     ): AsyncIterable<string> {
         this._assertNotDestroyed();
+        if (options.cpuReplay !== undefined) {
+            yield* cpuCompletion.completeStream(prompt, { ...options, cpuReplay: options.cpuReplay });
+            return;
+        }
 
         const {
             maxNewTokens = 200,

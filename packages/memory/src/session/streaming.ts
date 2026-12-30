@@ -50,7 +50,7 @@ export async function* tokenStream(
 
 // ── Sampling (mirrors the private helper in mamba_model.js) ──────────────────
 
-function sampleToken(
+export function sampleToken(
     logits: Float32Array,
     { temperature = 1.0, topK = 50, topP = 0.9 } = {},
 ): number {

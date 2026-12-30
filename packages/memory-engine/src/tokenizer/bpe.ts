@@ -319,7 +319,7 @@ export class BPETokenizer {
         return ids;
     }
 
-    decode(ids: number[]): string {
+    private tokenBytes(ids: number[]) {
         let byteStr = '';
         for (const id of ids) {
             const tok = this.idToToken.get(id);
@@ -328,6 +328,20 @@ export class BPETokenizer {
         const bytes = new Uint8Array(
             [...byteStr].map(ch => BYTE_DECODER.get(ch) ?? ch.codePointAt(0) ?? 0)
         );
+        return { bytes, byteStr };
+    }
+
+    /** A fresh decoder per stream, including incomplete UTF-8 bytes carried across token IDs. */
+    createDecoder() {
+        const decoder = new TextDecoder('utf-8');
+        return {
+            push: (id: number) => decoder.decode(this.tokenBytes([id]).bytes, { stream: true }),
+            finish: () => decoder.decode(),
+        };
+    }
+
+    decode(ids: number[]): string {
+        const { bytes, byteStr } = this.tokenBytes(ids);
         try {
             return new TextDecoder('utf-8').decode(bytes);
         } catch {
