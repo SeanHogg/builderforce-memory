@@ -32,6 +32,42 @@ export interface Mamba1Session {
 
 const scopeKeys = ['tenant', 'project', 'stream', 'modelRevision'] as const;
 
+function activationLimit(dims: CpuModelDims): number {
+    for (const key of ['vocabSize', 'dModel', 'dState', 'dConv', 'dInner', 'dtRank', 'numLayers'] as const) {
+        if (!Number.isSafeInteger(dims[key]) || dims[key] < 1) throw new RangeError(`Invalid model dimension ${key}`);
+    }
+    // Bound the typed arrays of one active block plus the embedding, final norm and logits.
+    // The model and both old and staged carry are separate. This is not a process RSS cap.
+    const { dInner: d, dState: n } = dims;
+    const floats = dims.vocabSize + 4 * dims.dModel + 11 * d + 3 * d * n + 2 * dims.dtRank + 4 * n + 3;
+    const maxPositions = Math.min(MAX_MAMBA1_CHUNK_POSITIONS, Math.floor((32 * 1024 * 1024 / 4 - d * n) / floats));
+    if (maxPositions < 1) throw new RangeError('One position exceeds the CPU activation budget');
+    return maxPositions;
+}
+
+function validatedIdentity(binding: Mamba1Identity | undefined, dims: CpuModelDims) {
+    const identity = binding && Object.freeze({ ...binding });
+    if (identity && (![identity.tenant, identity.project, identity.tokenizerRevision].every(s => typeof s === 'string' && s.trim())
+        || !Number.isInteger(identity.eosId) || identity.eosId < 0 || identity.eosId >= dims.vocabSize)) {
+        throw new Error('Invalid checkpoint identity');
+    }
+    return identity;
+}
+
+function checkedChunk(tokens: ArrayLike<number>, batch: number, maxPositions: number, dims: CpuModelDims) {
+    const size = tokens.length;
+    if (!Number.isSafeInteger(size) || size < 1 || size > maxPositions || size % batch !== 0) {
+        throw new RangeError('Expected a nonempty, rectangular bounded token chunk');
+    }
+    const ids = new Uint32Array(size);
+    for (let i = 0; i < size; i++) {
+        const id = tokens[i]!;
+        if (!Number.isInteger(id) || id < 0 || id >= dims.vocabSize) throw new RangeError('Invalid token id');
+        ids[i] = id;
+    }
+    return ids;
+}
+
 /**
  * Snapshot caller-supplied weights ONCE and share only these immutable weights across sessions.
  * The host authenticates each scope and verifies the checkpoint provenance and tokenizer before
@@ -42,20 +78,8 @@ export function createMamba1Checkpoint(
 ) {
     if (typeof revision !== 'string' || !revision.trim()) throw new Error('Expected a checkpoint revision');
     const dims = { ...dimensions };
-    for (const key of ['vocabSize', 'dModel', 'dState', 'dConv', 'dInner', 'dtRank', 'numLayers'] as const) {
-        if (!Number.isSafeInteger(dims[key]) || dims[key] < 1) throw new RangeError(`Invalid model dimension ${key}`);
-    }
-    // Bound the typed arrays of one active block plus the embedding, final norm and logits.
-    // The model and both old and staged carry are separate. This is not a process RSS cap.
-    const { dInner: d, dState: n } = dims;
-    const floats = dims.vocabSize + 4 * dims.dModel + 11 * d + 3 * d * n + 2 * dims.dtRank + 4 * n + 3;
-    const maxPositions = Math.min(MAX_MAMBA1_CHUNK_POSITIONS, Math.floor((32 * 1024 * 1024 / 4 - d * n) / floats));
-    if (maxPositions < 1) throw new RangeError('One position exceeds the CPU activation budget');
-    const identity = binding && Object.freeze({ ...binding });
-    if (identity && (![identity.tenant, identity.project, identity.tokenizerRevision].every(s => typeof s === 'string' && s.trim())
-        || !Number.isInteger(identity.eosId) || identity.eosId < 0 || identity.eosId >= dims.vocabSize)) {
-        throw new Error('Invalid checkpoint identity');
-    }
+    const maxPositions = activationLimit(dims);
+    const identity = validatedIdentity(binding, dims);
     if (trained.layers.length !== dims.numLayers) throw new RangeError('Checkpoint layer count mismatch');
     const tensors = namedWeights(trained);
     for (const [key, tensor] of tensors) {
@@ -88,16 +112,7 @@ export function createMamba1Checkpoint(
                 get stateBytes() { return layers.reduce((n, layer) => n + layer.conv.byteLength + layer.scan.byteLength, 0); },
                 advance(requested, tokens) {
                     check(requested);
-                    const size = tokens.length;
-                    if (!Number.isSafeInteger(size) || size < 1 || size > maxPositions || size % batch !== 0) {
-                        throw new RangeError('Expected a nonempty, rectangular bounded token chunk');
-                    }
-                    const ids = new Uint32Array(size);
-                    for (let i = 0; i < size; i++) {
-                        const id = tokens[i]!;
-                        if (!Number.isInteger(id) || id < 0 || id >= dims.vocabSize) throw new RangeError('Invalid token id');
-                        ids[i] = id;
-                    }
+                    const ids = checkedChunk(tokens, batch, maxPositions, dims);
                     // A rejected chunk must not advance any lane. Each layer replaces its own
                     // carry with new arrays, so a shallow copy isolates the entire candidate.
                     const staged = layers.slice();
@@ -106,7 +121,7 @@ export function createMamba1Checkpoint(
                         throw new Error('Non-finite Mamba-1 output');
                     }
                     layers = staged;
-                    length += size / batch;
+                    length += ids.length / batch;
                     return logits;
                 },
                 reset(requested) {
