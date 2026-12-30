@@ -54,6 +54,18 @@
       "noAnswerAccuracy": null,
       "meanContextTokens": 194.3473
     },
+    "+time +stems +context +speaker, no decay": {
+      "versions": {
+        "ranker": "+time +stems +context +speaker, no decay",
+        "embedder": "none"
+      },
+      "recallAtK": 0.5442,
+      "precisionAtK": 0.1306,
+      "mrr": 0.445,
+      "ndcgAtK": 0.4528,
+      "noAnswerAccuracy": null,
+      "meanContextTokens": 205.9985
+    },
     "+time +terms": {
       "versions": {
         "ranker": "+time +terms",

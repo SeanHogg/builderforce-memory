@@ -15,16 +15,14 @@ import { calculateTemporalDecayMultiplier } from './decay.js';
 import { compareHits } from './order.js';
 import { cosineSimilarity } from '../similarity/index.js';
 import type { ItemReranker } from './rerank.js';
-import type { HybridHit, HybridRetrieveOptions, RetrievalCandidate } from './hybridTypes.js';
+import { speakerOf } from './contextSignals.js';
+import type { HybridHit, HybridRetrieveOptions, RankedArm, RetrievalCandidate } from './hybridTypes.js';
+
+export type { RankedArm } from './hybridTypes.js';
 
 const DAY_MS = 86_400_000;
 /** Factor for a candidate written inside the period the query asks about. */
 const TIME_WINDOW_BOOST = 1.25;
-
-export interface RankedArm {
-    id: string;
-    score: number;
-}
 
 /** The rankings to fuse, each best first. */
 export interface HybridArms {
@@ -35,8 +33,8 @@ export interface HybridArms {
 }
 
 /**
- * The ranking-signal factor for one candidate: importance × recency decay, or
- * importance × time-window boost when the query asks about a period.
+ * The ranking-signal factor for one candidate: importance × speaker boost × recency decay,
+ * with a time-window boost in place of the decay when the query asks about a period.
  * Exactly 1 when no signal is enabled, so the pipeline is unchanged.
  */
 function signalFactor(c: RetrievalCandidate, opts: HybridRetrieveOptions, now: number): number {
@@ -44,6 +42,11 @@ function signalFactor(c: RetrievalCandidate, opts: HybridRetrieveOptions, now: n
     if (opts.importanceWeight) {
         const imp = Number.isFinite(c.importance) ? c.importance! : 0.5;
         f *= 0.5 + Math.max(0, Math.min(1, imp));
+    }
+    // Before the time window, which returns early: both can apply to one fact.
+    if (opts.speakerBoost !== undefined && opts.speakers) {
+        const speaker = speakerOf(c.text);
+        if (speaker && opts.speakers.has(speaker)) f *= opts.speakerBoost;
     }
     const window = opts.timeWindow;
     if (window) {
@@ -67,14 +70,41 @@ function addExtraArms(fused: RankedArm[], extra: NonNullable<HybridArms['extra']
     return [...total].map(([id, score]) => ({ id, score }));
 }
 
+type ScoreOf = (hit: RankedArm) => number;
+
+/** Each arm's score on [0,1] by a fixed curve, the same for every query. */
+const absoluteScores = (): { vectorScoreOf: ScoreOf; textScoreOf: ScoreOf } => ({
+    vectorScoreOf: (hit) => Math.max(0, hit.score),
+    textScoreOf: (hit) => hit.score / (1 + hit.score),
+});
+
+/** Each arm's score on [0,1] by its own range for this query: keywords from 0, cosines from the lowest. */
+function relativeScores(arms: HybridArms): { vectorScoreOf: ScoreOf; textScoreOf: ScoreOf } {
+    const dense = rangeOf(arms.dense), sparse = rangeOf(arms.sparse);
+    const spread = dense.max - dense.min;
+    return {
+        vectorScoreOf: (hit) => (spread > 0 ? (hit.score - dense.min) / spread : 1),
+        textScoreOf: (hit) => (sparse.max > 0 ? hit.score / sparse.max : 0),
+    };
+}
+
+/** A loop, not `Math.max(...scores)`: an arm can hold more hits than a call takes arguments. */
+function rangeOf(hits: readonly RankedArm[]): { min: number; max: number } {
+    let min = Infinity, max = -Infinity;
+    for (const { score } of hits) {
+        if (score < min) min = score;
+        if (score > max) max = score;
+    }
+    return { min, max };
+}
+
 function fuse(arms: HybridArms, opts: HybridRetrieveOptions): RankedArm[] {
     const extra = arms.extra ?? [];
-    if (opts.fusion === 'weighted') {
+    if (opts.fusion === 'weighted' || opts.fusion === 'relative') {
         return addExtraArms(fuseHybridArms({
             vector: arms.dense,
             text: arms.sparse,
-            vectorScoreOf: (hit) => Math.max(0, hit.score),
-            textScoreOf: (hit) => hit.score / (1 + hit.score),
+            ...(opts.fusion === 'relative' ? relativeScores(arms) : absoluteScores()),
             merge: (hit, score) => ({ id: hit.id, score }),
             weights: {
                 ...(opts.denseWeight === undefined ? {} : { vectorWeight: opts.denseWeight }),

@@ -332,12 +332,23 @@ test("the embedded tokenizer wins over a WRONG sibling file", async () => {
 test("local recall ignores function words and favours the period the query names", async () => {
   assert.deepEqual(
     { ...DEFAULT_RECALL_RANKING },
-    { importanceWeight: true, recencyHalfLifeDays: 0, contentTerms: true, timeAware: true, entityWeight: 0 },
+    {
+      importanceWeight: true, recencyHalfLifeDays: 0, contentTerms: true, timeAware: true, entityWeight: 0,
+      stemTerms: true, contextWeight: 0.5, speakerBoost: 1.25,
+    },
   );
   const backend = await createLocalMemoryStoreBackend({ dbName: "ranking-defaults", semanticRecall: false });
   await backend.remember({ key: "noise", content: "what is the plan for the day" });
   await backend.remember({ key: "trip-new", content: "team trip" });
   assert.deepEqual((await backend.recall("what is the team trip", 5)).map((h) => h.key), ["trip-new"]);
+});
+
+test("local recall finds a reply through the message it answers, and leaves plain notes apart", async () => {
+  const backend = await createLocalMemoryStoreBackend({ dbName: "ranking-context", semanticRecall: false });
+  await backend.remember({ key: "ask", content: "Ann: when are you moving to Oslo?" });
+  await backend.remember({ key: "reply", content: "Bob: in May, I think" });
+  await backend.remember({ key: "note", content: "The build runs on Node 18" });
+  assert.deepEqual((await backend.recall("When does Bob move to Oslo", 5)).map((h) => h.key).sort(), ["ask", "reply"]);
 });
 
 test("a two-year-old exact match outranks a fresh weak one", async () => {

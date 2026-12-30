@@ -16,7 +16,8 @@ Every retrieval row ranks by keyword (BM25) and importance, with no embedding mo
 
 | Ranking | LoCoMo recall@5 | LoCoMo nDCG@5 | LongMemEval recall@5 | LongMemEval nDCG@5 |
 |---|---:|---:|---:|---:|
-| **`timeAware` + `contentTerms`, no decay (MCP default now)** | **0.528** | **0.432** | **0.926** | **0.896** |
+| **`timeAware`, `stemTerms`, `contextWeight: 0.5`, `speakerBoost: 1.25`, no decay (MCP default now)** | **0.544** | **0.453** | **0.926** | **0.895** |
+| `timeAware` + `contentTerms`, no decay (previous default) | 0.528 | 0.432 | 0.926 | 0.896 |
 | `contentTerms`, no decay | 0.510 | 0.416 | 0.927 | 0.896 |
 | `timeAware`, no decay | 0.476 | 0.384 | 0.914 | 0.884 |
 | Neither, no decay | 0.454 | 0.363 | 0.914 | 0.883 |
@@ -30,13 +31,45 @@ Every retrieval row ranks by keyword (BM25) and importance, with no embedding mo
 
 | Dataset | Embedder | Every source in the first five | 95% interval |
 |---|---|---:|---:|
-| LoCoMo | none (default) | 46.64% (714 of 1,531) | 44.15 to 49.14 |
-| LoCoMo | `all-minilm` | 44.94% (688 of 1,531) | 42.46 to 47.44 |
-| LongMemEval | none (default) | 85.32% (401 of 470) | 81.83 to 88.23 |
+| LoCoMo | none (default) | **58.13% (890 of 1,531)** | 55.64 to 60.58 |
+| LoCoMo, previous default | none | 46.64% (714 of 1,531) | 44.15 to 49.14 |
+| LoCoMo, previous default | `all-minilm` | 44.94% (688 of 1,531) | 42.46 to 47.44 |
+| LongMemEval | none (default) | 85.96% (404 of 470) | 82.52 to 88.81 |
+| LongMemEval, previous default | none | 85.32% (401 of 470) | 81.83 to 88.23 |
 
-The embedding row used exact search. With the default vector index each query took about 1,000 ms on 663 facts, against 8 ms, because the index is rebuilt every time. Both gave the same results on the eight queries we compared. `all-minilm` was picked before any score was seen, and no other model was tried.
+The settings were tuned on half the LoCoMo conversations (`--split dev`) and frozen before the other half was scored once (`--split test`):
+
+| LoCoMo half | Previous default | Default now |
+|---|---:|---:|
+| Tuned on (784 questions) | 47.07% | 59.06% |
+| Held out (747 questions) | 46.18% | **57.16%** |
+
+What each signal added on the tuning half, in the order they were added:
+
+| Signal | What it does | Coverage |
+|---|---|---:|
+| Previous default | | 47.07% |
+| `stemTerms` | Joins word forms: "moved" finds "moving" | 48.85% |
+| `contextWeight: 0.5` | A reply gets part of the score of the message beside it | 53.70% |
+| `speakerBoost: 1.25` | Favours what the person named in the question said | 59.06% |
+
+The last two act only on facts that open with a name (`Ann: ...`). All LoCoMo turns do; plain notes are ranked as before, apart from the word forms. Common note labels (`Decision:`, `Note:`, `TODO:`) are not read as names, but any other capitalised word before a colon is. Scaling each arm per query (`fusion: 'relative'`) and other BM25 constants gave no gain worth keeping. We have not measured the new default with embeddings.
+
+The embedding row used exact search, which is now what every ranked recall does. Building a vector index for each query was the slow part: on 663 synthetic facts with 384 dimensions, a recall now takes 4 ms, against 381 ms. `all-minilm` was picked before any score was seen, and no other model was tried.
 
 LoCoMo is 1,531 questions over 5,882 single turns; LongMemEval is the 470 answerable questions over whole sessions. We did not measure their 400- and 1,200-token cutoffs, which need the Qwen3 tokenizer.
+
+## What the speaker boost costs
+
+LoCoMo also has 446 trick questions that credit something to the wrong person. The coverage rule leaves them out; recall@5 includes them.
+
+| Ranking | Trick questions, recall@5 | All others, recall@5 | LoCoMo coverage |
+|---|---:|---:|---:|
+| Previous default | 0.601 | 0.507 | 46.64% |
+| Default now, without the speaker boost | 0.727 | 0.588 | 54.21% |
+| **Default now** | **0.240** | **0.633** | **58.13%** |
+
+So asking "When did Ann go to Oslo?" when it was Bob who went will now often miss Bob's message. If your users mix people up, pass `ranking: { speakerBoost: 1 }`. That score is still above Mem0's 53.69%, but below agentmemory's 56.11%.
 
 ## Why the recency decay is off
 
@@ -46,7 +79,7 @@ What you give up: when a fact changes and the new version is saved under a **dif
 
 ## How the defaults were chosen
 
-The rule was fixed before the runs, and no weight was tuned on the datasets. A signal must lose no more than 0.005 recall@5 or nDCG@5 on either dataset, gain at least 0.01 on one, and keep p95 latency within 1.5 times. Against the ranking without decay, `timeAware` and `contentTerms` passed, alone and together. `entityWeight` failed on quality.
+The rule was fixed before the runs. The weights of the current default were tuned on half the LoCoMo conversations, and none on LongMemEval. A signal must lose no more than 0.005 recall@5 or nDCG@5 on either dataset, gain at least 0.01 on one, and keep p95 latency within 1.5 times. Against the ranking without decay, `timeAware` and `contentTerms` passed, alone and together. `entityWeight` failed on quality. The current default passes too: against the previous one it gains 0.016 recall@5 on LoCoMo and loses 0.0001 on LongMemEval, with nDCG@5 0.021 higher and 0.0015 lower.
 
 ## Latency
 
@@ -54,10 +87,11 @@ Median of three calls per question, 60 questions, with the rankings interleaved 
 
 | Ranking | LoCoMo p95 | LongMemEval p95 |
 |---|---:|---:|
-| 90-day decay alone | 7.8 ms | 21.4 ms |
-| MCP default now | 4.8 ms | 4.6 ms |
+| 90-day decay alone | 6.3 ms | 11.9 ms |
+| Previous default | 4.7 ms | 3.3 ms |
+| MCP default now | 6.0 ms | 3.5 ms |
 
-`contentTerms` keeps the terms of the current facts in memory, which is why it is faster. The first query after a start has to compute them.
+`contentTerms` and `stemTerms` keep the terms of the current facts in memory, which is why they are faster. The first query after a start has to compute them.
 
 ## Answer accuracy
 
@@ -80,7 +114,7 @@ There is no single shared score, because each vendor picks its own prompts and m
 
 Zep's newer figures, [90.2% on LongMemEval and 94.7% on LoCoMo](https://www.getzep.com/research/memory-benchmarks/), use `gpt-5.4` to answer and judge with Zep's own grading. None of the setups here matches that, so do not set our scores beside them.
 
-Settings fixed before any run: 10 sessions per LongMemEval question and 50 turns per LoCoMo question, with the MCP default ranking and no embeddings. An empty or cut-off answer counts as wrong and is reported separately. The vendors' scripts send cut-off answers to the judge, so ours can come out slightly lower. A failed request is an error, never a wrong answer, and an incomplete run writes no result.
+Settings fixed before any run: 10 sessions per LongMemEval question and 50 turns per LoCoMo question, with the MCP default ranking and no embeddings. The trial above used the previous default. An empty or cut-off answer counts as wrong and is reported separately. The vendors' scripts send cut-off answers to the judge, so ours can come out slightly lower. A failed request is an error, never a wrong answer, and an incomplete run writes no result.
 
 ## Reproduce
 
@@ -92,7 +126,7 @@ pnpm bench:coverage --dataset locomo --download
 pnpm bench:coverage --dataset longmemeval --download
 ```
 
-`--check` compares the scores with `scripts/baselines/`. The datasets are cached in `.bench-data/`, which git ignores; the LongMemEval file is 277 MB. To add rows with embeddings, pass `--embed-model <name>` with an OpenAI-compatible `--embed-url` (Ollama by default), or set `BUILDERFORCE_MEMORY_MODEL`. `bench:coverage` takes the same two options; its embedding row used `--embed-model all-minilm`.
+`--check` compares the scores with `scripts/baselines/`. The datasets are cached in `.bench-data/`, which git ignores; the LongMemEval file is 277 MB. To add rows with embeddings, pass `--embed-model <name>` with an OpenAI-compatible `--embed-url` (Ollama by default), or set `BUILDERFORCE_MEMORY_MODEL`. `bench:coverage` takes the same two options; its embedding row used `--embed-model all-minilm`. To try other settings, pass `--set '{"speakerBoost":1}'`, and tune on `--split dev` so that `--split test` stays a fair check.
 
 For answer accuracy, project the size first. This calls no model:
 

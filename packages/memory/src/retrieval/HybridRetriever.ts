@@ -8,8 +8,9 @@
  *   2. Sparse: BM25 lexical scoring (catches exact tokens dense search misses).
  *      Entities: an optional third arm links facts by shared names (off by default).
  *   3. Fuse:   Reciprocal Rank Fusion (or score fusion) combines the rankings.
- *   4. Signals: optional importance weighting, half-life recency decay and a boost for
- *      the period the query asks about, over the fused scores (off by default).
+ *      Before fusion, facts can lend part of their score to the ones written next to them.
+ *   4. Signals: optional importance weighting, half-life recency decay and boosts for the
+ *      period and the speaker the query names, over the fused scores (off by default).
  *   5. Rerank: optional MMR pass for relevance/novelty trade-off (diversity), and
  *      an optional rerank hook ({@link hybridRetrieveAsync}).
  *
@@ -20,21 +21,29 @@
  * BM25-only; no overlap → dense-only.
  */
 
-import { bm25Search } from './bm25.js';
+import { bm25Search, type Bm25Tokenizer } from './bm25.js';
+import { adjacentFacts, queryWords, withNeighbours } from './contextSignals.js';
 import { entityArm } from './entityArm.js';
-import { denseSearch, type SearchHit } from './hnsw.js';
+import { denseSearch } from './hnsw.js';
 import { rankArms, rankArmsReranked, type HybridArms, type HybridRerankOptions } from './hybridRank.js';
-import type { HybridHit, HybridQuery, HybridRetrieveOptions, RetrievalCandidate } from './hybridTypes.js';
-import { contentTokens } from './recallTerms.js';
+import type { HybridHit, HybridQuery, HybridRetrieveOptions, RankedArm, RetrievalCandidate } from './hybridTypes.js';
+import { contentTokens, stemmedTokens } from './recallTerms.js';
 import { parseTimeWindow } from './timeWindow.js';
 
 export type { HybridHit, HybridQuery, HybridRetrieveOptions, RetrievalCandidate } from './hybridTypes.js';
 
-/** `opts` with the period the query asks about resolved, when `timeAware` asks for it. */
-function withTimeWindow<T extends HybridRetrieveOptions>(query: HybridQuery, opts: T): T {
-    if (!opts.timeAware || opts.timeWindow) return opts;
-    const timeWindow = parseTimeWindow(query.text, opts.now ?? Date.now());
-    return timeWindow ? { ...opts, timeWindow } : opts;
+/** `opts` with what the query itself says filled in: the period it asks about and the people it names. */
+function resolveSignals<T extends HybridRetrieveOptions>(query: HybridQuery, opts: T): T {
+    const timeWindow = opts.timeWindow
+        ?? (opts.timeAware ? parseTimeWindow(query.text, opts.now ?? Date.now()) : undefined);
+    const speakers = opts.speakers ?? ((opts.speakerBoost ?? 1) !== 1 ? queryWords(query.text) : undefined);
+    return { ...opts, ...(timeWindow && { timeWindow }), ...(speakers && { speakers }) };
+}
+
+/** The keyword tokenizer the options ask for; `undefined` = BM25's own. */
+export function recallTokenizer(opts: HybridRetrieveOptions): Bm25Tokenizer | undefined {
+    if (opts.stemTerms) return stemmedTokens;
+    return opts.contentTerms ? contentTokens : undefined;
 }
 
 /** The rankings of `candidates` (after `opts.filter`), best first, capped at `opts.candidatePool`. */
@@ -46,20 +55,28 @@ function rankedArms(
     const eligible = opts.filter ? candidates.filter(opts.filter) : candidates;
     const byId = new Map(eligible.map((c) => [c.id, c]));
 
-    // Dense ranking (cosine, ANN-accelerated above the threshold).
-    let dense: SearchHit[] = [];
+    // Dense ranking (cosine).
+    let dense: RankedArm[] = [];
     if (query.vector) {
         const vectored = eligible
             .filter((c): c is RetrievalCandidate & { vector: Float32Array } => !!c.vector && c.vector.length > 0)
             .map((c) => ({ id: c.id, vector: c.vector }));
-        // Rank the full vectored set (k = all) so fusion sees the complete dense ordering;
-        // denseSearch uses an exact scan under the threshold and HNSW above it, so behaviour
-        // is identical for small stores.
-        dense = denseSearch(query.vector, vectored, vectored.length, opts.annThreshold ?? 256);
+        // Rank the full vectored set (k = all) so fusion sees the complete dense ordering. An
+        // index built for this one call cannot pay off, so the scan is exact unless asked otherwise.
+        dense = denseSearch(query.vector, vectored, vectored.length, opts.annThreshold ?? Infinity);
     }
 
     // Sparse ranking (BM25).
-    const sparse = bm25Search(query.text, eligible, opts.contentTerms ? { tokenize: contentTokens, ...opts.bm25 } : opts.bm25);
+    const tokenize = recallTokenizer(opts);
+    let sparse: RankedArm[] = bm25Search(query.text, eligible, tokenize ? { tokenize, ...opts.bm25 } : opts.bm25);
+
+    // Neighbours come from `eligible`, so a filtered-out fact never lends its score.
+    const contextWeight = opts.contextWeight ?? 0;
+    if (contextWeight > 0) {
+        const adjacent = adjacentFacts(eligible);
+        dense = withNeighbours(dense, adjacent, contextWeight);
+        sparse = withNeighbours(sparse, adjacent, contextWeight);
+    }
     const entityWeight = opts.entityWeight ?? 0;
     const extra = entityWeight > 0 ? [{ hits: entityArm(query.text, eligible), weight: entityWeight }] : [];
     return { arms: { dense, sparse, extra }, byId };
@@ -77,7 +94,7 @@ export function hybridRetrieve(
 ): HybridHit[] {
     if (candidates.length === 0) return [];
     const { arms, byId } = rankedArms(query, candidates, opts);
-    return rankArms(arms, (id) => byId.get(id)!, query.vector, withTimeWindow(query, opts));
+    return rankArms(arms, (id) => byId.get(id)!, query.vector, resolveSignals(query, opts));
 }
 
 /**
@@ -91,5 +108,5 @@ export async function hybridRetrieveAsync<T = HybridHit>(
 ): Promise<T[]> {
     if (candidates.length === 0) return [];
     const { arms, byId } = rankedArms(query, candidates, opts);
-    return rankArmsReranked(arms, (id) => byId.get(id)!, query, withTimeWindow(query, opts));
+    return rankArmsReranked(arms, (id) => byId.get(id)!, query, resolveSignals(query, opts));
 }

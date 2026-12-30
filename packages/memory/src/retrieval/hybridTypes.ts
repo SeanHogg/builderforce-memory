@@ -6,6 +6,12 @@
 import type { Bm25Options } from './bm25.js';
 import type { TimeWindow } from './timeWindow.js';
 
+/** One hit of a ranking. */
+export interface RankedArm {
+    id: string;
+    score: number;
+}
+
 export interface RetrievalCandidate {
     id: string;
     text: string;
@@ -15,6 +21,8 @@ export interface RetrievalCandidate {
     importance?: number;
     /** Unix-ms write time, read only when {@link HybridRetrieveOptions.recencyHalfLifeDays} is set. */
     timestamp?: number;
+    /** Write order, which settles equal timestamps for {@link HybridRetrieveOptions.contextWeight}. */
+    seq?: number;
     /** Precomputed `extractEntities(text)`, read only when {@link HybridRetrieveOptions.entityWeight} is on. */
     entities?: readonly string[];
 }
@@ -28,8 +36,12 @@ export interface HybridQuery {
 export interface HybridRetrieveOptions {
     /** Number of results to return. Default 5. */
     topK?: number;
-    /** Score fusion for durable facts, or rank fusion for document retrieval. Default 'rrf'. */
-    fusion?: 'weighted' | 'rrf';
+    /**
+     * Score fusion for durable facts, or rank fusion for document retrieval. Default 'rrf'.
+     * `'relative'` is score fusion with each arm scaled to its own best hit for this query, so
+     * a strong keyword match keeps its lead over a middling one.
+     */
+    fusion?: 'weighted' | 'relative' | 'rrf';
     /** RRF damping constant. Default 60. */
     rrfK?: number;
     /** Relative weight of the dense ranking in fusion. Default 1. */
@@ -48,8 +60,14 @@ export interface HybridRetrieveOptions {
      */
     contentTerms?: boolean;
     /**
+     * As `contentTerms`, with English word forms joined too ("moved", "moving"). Wins over
+     * `contentTerms`; `bm25.tokenize` wins over both. Default false.
+     */
+    stemTerms?: boolean;
+    /**
      * Candidate count at/above which the dense pass uses an HNSW ANN index
-     * instead of an exact cosine scan (O(log N) vs O(N)). Default 256.
+     * instead of an exact cosine scan. Default: always exact. The index would be built
+     * anew for each call, which costs far more than the scan it replaces.
      */
     annThreshold?: number;
     /**
@@ -70,6 +88,20 @@ export interface HybridRetrieveOptions {
      * and facts one shared name away from those. Default 0 (off).
      */
     entityWeight?: number;
+    /**
+     * Raise each conversation turn ("Ann: …") by this share of the best score among the turns
+     * written just before and after it (at most 30 minutes away), so a reply that omits the
+     * subject is found through the message it answers. Needs `timestamp`. Facts that do not open
+     * with a speaker are left alone. Default 0 (off).
+     */
+    contextWeight?: number;
+    /**
+     * Factor for a fact that opens with the name of someone the query mentions ("Ann: …").
+     * Default 1 (off).
+     */
+    speakerBoost?: number;
+    /** The lowercased names `speakerBoost` looks for. Set it directly, or let the query's own words fill it. */
+    speakers?: ReadonlySet<string>;
     /** Read the period the query asks about ("last week", "in March 2024") into `timeWindow`. English only. Default false. */
     timeAware?: boolean;
     /**

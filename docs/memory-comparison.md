@@ -2,7 +2,7 @@
 
 Use this page to decide whether BuilderForce Memory fits your project, or whether another open-source memory fits better. Researched and measured in December 2026. The method and the tuning detail are in [memory benchmarks](memory-benchmarks.md).
 
-**In short:** pick this one for a small, local memory inside a JavaScript app or an MCP host, with no server, database or API key. On the same retrieval test it came third of six products, behind agentmemory and Mem0, level with Supermemory, and just ahead of LangGraph. Pick Mem0, Graphiti or Hindsight if you want a model to extract facts and connections for you by default.
+**In short:** pick this one for a small, local memory inside a JavaScript app or an MCP host, with no server, database or API key. On the same retrieval test it has the highest score of six products, 58.13% against 56.11% for agentmemory and 53.69% for Mem0. The lead over agentmemory is within the margin of error, and the test favours conversations saved with the speaker's name. Pick Mem0, Graphiti or Hindsight if you want a model to extract facts and connections for you by default.
 
 ## Which one to pick
 
@@ -22,10 +22,11 @@ LoCoMo is a public set of long conversations. A question counts only if **every*
 
 | Memory | Questions fully covered | Search used |
 |---|---:|---|
+| **BuilderForce Memory, default** | **58.13%** | keywords, neighbouring turns and speaker |
 | agentmemory 0.9.37 | 56.11% | its evidence index |
 | Mem0 2.2.1 | 53.69% | embeddings and keywords |
-| **BuilderForce Memory, default** | **46.64%** | keywords only |
-| BuilderForce Memory with `all-minilm` | 44.94% | embeddings and keywords |
+| BuilderForce Memory, previous default | 46.64% | keywords only |
+| BuilderForce Memory, previous default with `all-minilm` | 44.94% | embeddings and keywords |
 | Supermemory Local 0.0.9 | 44.42% | its own chunk search |
 | LangGraph `InMemoryStore` | 43.83% | embeddings |
 | SQLite FTS5, a plain baseline | 42.78% | keywords only |
@@ -35,9 +36,12 @@ How far to trust this table:
 
 - **We ran only our own rows.** The others are [published by agentmemory](https://github.com/rohitg00/agentmemory/blob/HEAD/docs/benchmarks/2026-12-15-retrieval.md), which is itself a competitor and developed against these questions. Our run checks that its input is identical to theirs.
 - **The other products ran in reduced local setups.** Mem0 and Hindsight had fact extraction off, and Hindsight and Supermemory had reranking off. Their full products may do better.
-- **Small gaps mean little.** Our default is 46.64% give or take 2.5 points, so it is level with Supermemory and only just ahead of LangGraph.
+- **Small gaps mean little.** Our default is 58.13% give or take 2.5 points. That is clearly ahead of Mem0's 53.69%, but agentmemory's 56.11% is inside the range.
+- **We tuned on this dataset too.** The settings were chosen on half the conversations. On the other half, which played no part in the choice, the score rose from 46.18% to 57.16%.
+- **The gain depends on speaker names.** Every LoCoMo turn is saved as `Name: text`. Facts saved without a name get only the word-form matching, which is a much smaller gain.
+- **The rule leaves out trick questions**, which name the wrong person. We now find much less for those: see [the cost](memory-benchmarks.md#what-the-speaker-boost-costs).
 
-On LongMemEval, where whole sessions are searched, the same rule gives us 85.32% of 470 questions, agentmemory 0.9.37 87.02% and SQLite FTS5 85.11%. Read those as level.
+On LongMemEval, where whole sessions are searched, the same rule gives us 85.96% of 470 questions, agentmemory 0.9.37 87.02% and SQLite FTS5 85.11%. Read those as level.
 
 ## Answer accuracy, as each vendor publishes it
 
@@ -83,8 +87,8 @@ We have only a trial: 19 of 20 LongMemEval questions on a free model. That is to
 
 ## Where BuilderForce Memory falls short
 
-- It finds less than agentmemory and Mem0 on LoCoMo, and embeddings did not help there.
-- With embeddings on and 256 facts or more, each recall took about one second on our test laptop. Keyword recall is not affected. Until that is fixed, pass `annThreshold: Infinity` to `MemoryStore`, which took about 8 ms for the same results.
+- When a question names the wrong person, it often misses the right fact, because it favours what the named person said. [The cost, and how to turn it off](memory-benchmarks.md#what-the-speaker-boost-costs).
+- Embeddings did not help on LoCoMo when we last measured them, before the current default.
 - It does not extract facts unless you connect a model.
 - An outdated fact saved under a different key ranks level with the new one. [Why, and how to change it](memory-benchmarks.md#why-the-recency-decay-is-off).
 - It has no dashboard and no hosted service.

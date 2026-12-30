@@ -16,6 +16,7 @@
  */
 
 import { analyzeContent, type ContentTokenPolicy } from './contentTokenPipeline.js';
+import { porterStem } from './porterStem.js';
 
 /** English function words plus the code-question filler ("use", "need"). */
 const ENGLISH_STOPWORDS = [
@@ -156,4 +157,22 @@ const RECALL_POLICY: ContentTokenPolicy = {
  */
 export function contentTokens(text: string): string[] {
     return analyzeContent(text, RECALL_POLICY);
+}
+
+/** {@link RECALL_POLICY} with English stemming in place of the plural fold. */
+const STEMMED_POLICY: ContentTokenPolicy = {
+    ...RECALL_POLICY,
+    // A folded stopword ("uses") is returned as is, so the pipeline still drops it.
+    stem: (word) => {
+        const folded = foldPlural(word);
+        return RECALL_STOPWORDS.has(folded) ? folded : porterStem(word);
+    },
+};
+
+/**
+ * {@link contentTokens} with English word forms joined ("moved", "moving" → "move"). For scoring
+ * in memory only: a stem is not always a prefix of its word, so an `ILIKE` match cannot use it.
+ */
+export function stemmedTokens(text: string): string[] {
+    return analyzeContent(text, STEMMED_POLICY);
 }

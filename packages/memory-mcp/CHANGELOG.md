@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Recall ranks differently by default.** Keyword matching also joins English word forms ("moved", "moving"), and for conversation turns saved as `Ann: ...` recall finds a reply through the message beside it and favours the person the query names. On LoCoMo, recall@5 rose from 0.528 to 0.544. For the 2026.10.117 ranking, pass `ranking: { stemTerms: false, contextWeight: 0, speakerBoost: 1 }`.
+- **Check this if your users mix people up:** a question that names the wrong person now often misses the right message. Pass `ranking: { speakerBoost: 1 }` to turn that signal off.
+
+## 2026.10.117
+
 - **Recall ranks differently by default.** Old facts are no longer ranked down (`recencyHalfLifeDays` is 0, was 90), keyword matching ignores function words ("what", "the"), and a period in the query ("last week", "in March 2024") favours facts written in it. On LoCoMo, recall@5 rose from 0.106 to 0.528; on LongMemEval, from 0.829 to 0.926. A query made only of function words now finds nothing by keyword.
 - **Check this if your facts go stale:** an outdated fact saved under a different key now ranks level with the new one. Overwriting a key still replaces the fact. To bring the decay back, pass `ranking: { recencyHalfLifeDays: 90 }`. For the whole earlier ranking, pass `ranking: { contentTerms: false, timeAware: false, recencyHalfLifeDays: 90 }`.
 - New read-only tool `memory_history`: the past versions of a memory, or what it said at a given time.

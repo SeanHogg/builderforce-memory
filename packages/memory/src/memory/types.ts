@@ -135,9 +135,10 @@ export interface MemoryStoreOptions {
      */
     defaultTtlMs? : number;
     /**
-     * Fact count at/above which semantic recall switches from an exact O(N)
+     * Fact count at/above which `recallSimilar` switches from an exact O(N)
      * cosine scan to an O(log N) HNSW ANN index. Default 256 — small stores stay
-     * exact (simpler + faster), large stores stay fast. (EVM-1)
+     * exact (simpler + faster), large stores stay fast. (EVM-1) Hybrid recall
+     * (`recallRanked`) ranks every fact, so it always scans exactly.
      */
     annThreshold? : number;
     /**

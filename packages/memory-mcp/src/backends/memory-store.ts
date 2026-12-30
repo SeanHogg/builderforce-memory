@@ -59,13 +59,20 @@ export interface RecallRanking {
     entityWeight?: number;
     /** Favour facts written in the period the query asks about ("last week"). English only. */
     timeAware?: boolean;
+    /** As `contentTerms`, with English word forms joined too ("moved", "moving"). Wins over `contentTerms`. */
+    stemTerms?: boolean;
+    /** Share of a conversation turn's score lent to the turns just before and after it; 0 = off. */
+    contextWeight?: number;
+    /** Factor for a turn spoken by someone the query names ("Ann: …"); 1 = off. */
+    speakerBoost?: number;
 }
 
 /**
- * Recall ranking defaults. The content terms and the time window are on, and the entity
- * arm and the recency decay are off, because of what they did on LongMemEval and LoCoMo:
- * docs/memory-benchmarks.md. Without the decay, an outdated fact saved under ANOTHER key
- * ranks level with the new one; overwriting a key still replaces it.
+ * Recall ranking defaults. The entity arm and the recency decay are off, and the other signals
+ * on, because of what they did on LongMemEval and LoCoMo: docs/memory-benchmarks.md.
+ * `contextWeight` and `speakerBoost` act only on facts that open with a speaker ("Ann: …").
+ * Without the decay, an outdated fact saved under ANOTHER key ranks level with the new one;
+ * overwriting a key still replaces it.
  * `{ recencyHalfLifeDays: 90 }` restores the decay.
  */
 export const DEFAULT_RECALL_RANKING: Readonly<Required<RecallRanking>> = Object.freeze({
@@ -74,6 +81,9 @@ export const DEFAULT_RECALL_RANKING: Readonly<Required<RecallRanking>> = Object.
     contentTerms: true,
     timeAware: true,
     entityWeight: 0,
+    stemTerms: true,
+    contextWeight: 0.5,
+    speakerBoost: 1.25,
 });
 
 interface MemoryStoreLike {

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- More opt-in ranking options: `stemTerms` (join English word forms), `contextWeight` (find a reply through the message beside it), `speakerBoost` (favour what the person named in the query said) and `fusion: 'relative'` (scale both arms per query).
+- Ranked recall with embeddings no longer builds a vector index for every query: 4 ms instead of 381 ms on 663 facts. `annThreshold` on `MemoryStore` now applies to `recallSimilar` only.
+
+## 2026.10.117
+
 - Keep what an overwrite replaces: `MemoryStore({ historyLimit })`, `recallHistory(key)`, and `recallRanked(…, { asOf })` for the facts as they were at a past time. Off by default. `forget` deletes the history too.
 - New opt-in ranking options: `contentTerms` (ignore function words), `timeAware` (favour the period the query asks about), `entityWeight` (link facts by shared names) and `maxTokens` (recall by token budget).
 - `extractFacts` and `rememberConversation` take durable facts out of a conversation; `reflect` answers a question from memory only. All three use the LLM bridge you pass.

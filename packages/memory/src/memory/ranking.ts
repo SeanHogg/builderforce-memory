@@ -4,6 +4,5 @@
  * (the `startup-module-count` budget in scripts/performance-probes.mjs).
  */
 
-export { hybridRetrieve } from '../retrieval/HybridRetriever.js';
+export { hybridRetrieve, recallTokenizer } from '../retrieval/HybridRetriever.js';
 export { extractEntities } from '../retrieval/entityArm.js';
-export { contentTokens } from '../retrieval/recallTerms.js';
