@@ -4,6 +4,7 @@
 // The `official` prompts are from LongMemEval (https://github.com/xiaowu0162/LongMemEval),
 // src/generation/run_generation.py and src/evaluation/evaluate_qa.py.
 // Copyright (c) 2024 Di Wu. MIT License: the notice in ../LICENSE applies to them in the same terms.
+// See also ../NOTICE.md.
 //
 // The `mem0` prompts are Apache-2.0, so they are not copied here: they are read as text from a pinned
 // commit of https://github.com/mem0ai/memory-benchmarks. That code is never run.

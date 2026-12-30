@@ -38,7 +38,7 @@ jobs:
           # with package.json.
           - name: Generated artifacts in sync
             run: pnpm plugin:check && pnpm registry:check
-          # Every publishable package carries the root LICENSE, word for word.
+          # Every publishable package carries the root LICENSE and NOTICE.md, word for word.
           # The benchmark scripts' tests run here too: they need only the build.
           - name: License files
             run: node scripts/check-license-files.mjs && node --test scripts/check-license-files.test.mjs scripts/bench-answers.test.mjs scripts/bench-coverage.test.mjs scripts/bench-embedder.test.mjs

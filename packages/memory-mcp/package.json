@@ -31,7 +31,8 @@
     "src",
     "server.json",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE.md"
   ],
   "scripts": {
     "build": "tsc",
