@@ -14,6 +14,36 @@ Part of BuilderForce's **Idea → Make → Run → Measure → Reach** method ([
 
 ---
 
+## Incremental CPU completions
+
+For offline Mamba-1 generation, supply verified model and tokenizer revisions and an authenticated
+scope. The CPU entry points need no WebGPU device. Each call opens a fresh session and discards
+its working state on completion, error, abort or stream closure. They never persist prompts or
+change the project’s retrieved facts.
+
+```ts
+import { createMamba1Checkpoint } from '@seanhogg/builderforce-memory-engine';
+import { MambaSession } from '@seanhogg/builderforce-memory';
+
+const checkpoint = createMamba1Checkpoint(modelRevision, dimensions, trainedWeights, {
+    tenant, project, tokenizerRevision, eosId,
+});
+const scope = { tenant, project, stream, modelRevision };
+const cpuReplay = { checkpoint, scope, tokenizer }; // tokenizer.revision must match tokenizerRevision
+const answer = await MambaSession.cpu.complete(prompt, { cpuReplay, maxNewTokens: 32 });
+for await (const part of MambaSession.cpu.completeStream(prompt, { cpuReplay })) {
+    render(part);
+}
+```
+
+The built-in BPE tokenizer streams UTF-8 across token boundaries. A tokenizer without
+`createDecoder()` emits the complete response in one chunk. Both paths include the generated
+end-of-sequence token, matching the existing session contract.
+
+An existing MambaSession or SSMRuntime can take the same `cpuReplay` option per call. It bypasses
+remote routing. Omit it to keep the configured default. For package releases, publish the engine
+with `createMamba1Checkpoint` first, then the memory runtime. No checkpoint is bundled.
+
 ## Entry points
 
 Import from `@seanhogg/builderforce-memory` or one of its subpaths.

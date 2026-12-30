@@ -382,3 +382,14 @@ describe('regression: incremental Mamba-1 CPU working memory', () => {
         expect(session.advance(scope, TOKENS.slice(2))).toEqual(logits.slice(2 * DIMS.vocabSize));
     });
 });
+
+test('regression: large vocabulary reduces chunk size to protect the CPU activation budget', () => {
+    const dims = { ...DIMS, vocabSize: 150_000 };
+    const model = createMamba1Checkpoint('large', dims, makeWeights(42, dims));
+    expect(model.maxPositions).toBeGreaterThan(0);
+    expect(model.maxPositions).toBeLessThan(MAX_MAMBA1_CHUNK_POSITIONS);
+    const scope = { tenant: 'org', project: 'search', stream: 'run', modelRevision: 'large' };
+    const session = model.open(scope);
+    expect(() => session.advance(scope, new Uint32Array(model.maxPositions + 1))).toThrow();
+    expect(session.length).toBe(0);
+});

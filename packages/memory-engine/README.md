@@ -60,7 +60,10 @@ const nextLogits = session.advance(scope, followUpIds);
 session.reset(scope);
 ```
 
-Use at most 64 token positions per call across all lanes. For a batch, pass the lane count to
+Use at most `checkpoint.maxPositions` token positions per call across all lanes. This value
+is at most 64 and decreases for larger models to budget 32 MiB for one block’s active typed
+arrays plus embedding lookup, final normalization and logits. Retained state, checkpoint tensors
+and any arrays awaiting garbage collection count separately. For a batch, pass the lane count to
 `open(scope, batch)` and keep lane order fixed. Each call accepts a rectangular batch-major chunk
 and returns batch-major logits. The checkpoint copies its tensors once. Each active session retains
 `4 × batch × numLayers × dInner × (dConv - 1 + dState)` bytes in state buffers, independent of the

@@ -12,6 +12,14 @@ export interface Mamba1Scope {
     readonly modelRevision: string;
 }
 
+/** Additional binding required when a host wants text generation. */
+export interface Mamba1Identity {
+    readonly tenant: string;
+    readonly project: string;
+    readonly tokenizerRevision: string;
+    readonly eosId: number;
+}
+
 export interface Mamba1Session {
     /** Positions processed per lane since reset. */
     readonly length: number;
@@ -29,11 +37,24 @@ const scopeKeys = ['tenant', 'project', 'stream', 'modelRevision'] as const;
  * The host authenticates each scope and verifies the checkpoint provenance and tokenizer before
  * opening a session. No discovery, seeding, training, persistence or writes to canonical facts.
  */
-export function createMamba1Checkpoint(revision: string, dimensions: CpuModelDims, trained: CpuModelWeights) {
+export function createMamba1Checkpoint(
+    revision: string, dimensions: CpuModelDims, trained: CpuModelWeights, binding?: Mamba1Identity,
+) {
     if (typeof revision !== 'string' || !revision.trim()) throw new Error('Expected a checkpoint revision');
     const dims = { ...dimensions };
     for (const key of ['vocabSize', 'dModel', 'dState', 'dConv', 'dInner', 'dtRank', 'numLayers'] as const) {
         if (!Number.isSafeInteger(dims[key]) || dims[key] < 1) throw new RangeError(`Invalid model dimension ${key}`);
+    }
+    // Bound the typed arrays of one active block plus the embedding, final norm and logits.
+    // The model and both old and staged carry are separate. This is not a process RSS cap.
+    const { dInner: d, dState: n } = dims;
+    const floats = dims.vocabSize + 4 * dims.dModel + 11 * d + 3 * d * n + 2 * dims.dtRank + 4 * n + 3;
+    const maxPositions = Math.min(MAX_MAMBA1_CHUNK_POSITIONS, Math.floor((32 * 1024 * 1024 / 4 - d * n) / floats));
+    if (maxPositions < 1) throw new RangeError('One position exceeds the CPU activation budget');
+    const identity = binding && Object.freeze({ ...binding });
+    if (identity && (![identity.tenant, identity.project, identity.tokenizerRevision].every(s => typeof s === 'string' && s.trim())
+        || !Number.isInteger(identity.eosId) || identity.eosId < 0 || identity.eosId >= dims.vocabSize)) {
+        throw new Error('Invalid checkpoint identity');
     }
     if (trained.layers.length !== dims.numLayers) throw new RangeError('Checkpoint layer count mismatch');
     const tensors = namedWeights(trained);
@@ -43,12 +64,16 @@ export function createMamba1Checkpoint(revision: string, dimensions: CpuModelDim
     }
     const weights = cpuWeightsFromNamed(tensors, dims);
 
-    return {
+    return Object.freeze({
+        identity, vocabSize: dims.vocabSize, maxPositions,
         open(scope: Mamba1Scope, batch = 1): Mamba1Session {
-            if (!Number.isSafeInteger(batch) || batch < 1 || batch > MAX_MAMBA1_CHUNK_POSITIONS) {
+            if (!Number.isSafeInteger(batch) || batch < 1 || batch > maxPositions) {
                 throw new RangeError('Invalid batch size');
             }
             const owner = { ...scope };
+            if (identity && (owner.project !== identity.project || owner.tenant !== identity.tenant)) {
+                throw new Error('Checkpoint scope mismatch');
+            }
             if (owner.modelRevision !== revision || scopeKeys.some(key => typeof owner[key] !== 'string' || !owner[key].trim())) {
                 throw new Error('Invalid memory scope or model revision');
             }
@@ -64,7 +89,7 @@ export function createMamba1Checkpoint(revision: string, dimensions: CpuModelDim
                 advance(requested, tokens) {
                     check(requested);
                     const size = tokens.length;
-                    if (!Number.isSafeInteger(size) || size < 1 || size > MAX_MAMBA1_CHUNK_POSITIONS || size % batch !== 0) {
+                    if (!Number.isSafeInteger(size) || size < 1 || size > maxPositions || size % batch !== 0) {
                         throw new RangeError('Expected a nonempty, rectangular bounded token chunk');
                     }
                     const ids = new Uint32Array(size);
@@ -91,5 +116,5 @@ export function createMamba1Checkpoint(revision: string, dimensions: CpuModelDim
                 },
             };
         },
-    };
+    });
 }

@@ -142,6 +142,7 @@ export class SSMRuntime {
     async generate(input: string, opts: GenerateOptions = {}): Promise<string> {
         this._checkAlive();
 
+        if (opts.cpuReplay !== undefined) return this._session.complete(this._ssmInput(input, opts.system), opts);
         const decision = await this._router.route(input);
         const bridge = this.bridge;
         if (decision.target === 'transformer' && bridge) {
@@ -173,6 +174,10 @@ export class SSMRuntime {
     async *streamHybrid(input: string, opts: GenerateOptions = {}): AsyncIterable<string> {
         this._checkAlive();
 
+        if (opts.cpuReplay !== undefined) {
+            yield* this.stream(input, opts);
+            return;
+        }
         const decision = await this._router.route(input);
 
         const bridge = this.bridge;

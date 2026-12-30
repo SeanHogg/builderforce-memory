@@ -94,7 +94,7 @@ export type { TrainOptions } from './training/trainer.js';
 // The exact CPU forward + backward the trainer differentiates with. Exported so a
 // host can compute gradients (or gradient-check the model) without a GPU.
 export { createMamba1Checkpoint, MAX_MAMBA1_CHUNK_POSITIONS } from './training/cpu_session.js';
-export type { Mamba1Session, Mamba1Scope } from './training/cpu_session.js';
+export type { Mamba1Session, Mamba1Scope, Mamba1Identity } from './training/cpu_session.js';
 export {
     cpuModelForward, cpuModelLoss, cpuModelBackward,
     zeroCpuModelGrads, toNamedGrads, namedWeights, cpuWeightsFromNamed,
