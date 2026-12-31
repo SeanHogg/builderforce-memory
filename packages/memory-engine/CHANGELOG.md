@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.10.70
+
+- Replay trained Mamba-1 checkpoints on CPU with `createMamba1Checkpoint`. Each session carries its own convolution history and recurrent state across calls. Use `checkpoint.maxPositions` to size chunks and `session.reset(scope)` to discard history.
+- `BPETokenizer.createDecoder()` keeps incomplete UTF-8 sequences across tokens. Call `finish()` to flush the final bytes.
+
 ## 2026.10.69
 
 - Reuse sampling buffers and index token IDs during export.

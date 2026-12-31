@@ -340,10 +340,10 @@ pnpm lint
 
 `memory` and `memory-mcp` version in lockstep (`YYYY.M.D[-beta.N]`); `memory-engine` is versioned on its own and bumped only when the engine changes.
 
-1. Bump `version` in `packages/memory/package.json` and `packages/memory-mcp/package.json` (and root) to the same value (and in `packages/memory-engine/package.json` when the engine changed). The `@seanhogg/builderforce-memory` range in `memory-mcp`'s `dependencies` is `workspace:^`, so pnpm rewrites it at publish.
-2. `pnpm release:check` (build + test).
-3. Commit, then `git tag vYYYY.M.D`.
-4. Push the tag — `.github/workflows/release.yml` runs `pnpm -r publish`, which publishes `memory-engine`, `memory`, and `memory-mcp` to npm with provenance (dependency order is resolved automatically; `workspace:` specifiers are rewritten to real ranges at pack time).
+1. Bump the two runtime package versions together and update their changelogs. Bump the engine separately when its code changes. The private workspace root is not published.
+2. Refresh the MCP Registry manifest and the Claude plugin with `pnpm registry:sync` and `pnpm plugin:build` after the workspace build. Check the release with `pnpm release:check`.
+3. Push the reviewed commit to `main`. The [release workflow](.github/workflows/release.yml) checks the distribution artifacts and tests the packages, then publishes new versions in order, engine first, memory second and MCP last. pnpm converts the `workspace:^` references to version ranges.
+4. CI creates the tag from the memory version. For a new MCP release it waits for the npm package to become visible before publishing the registry entry.
 
 ## Migration / redirect plan for the old packages
 

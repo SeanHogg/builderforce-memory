@@ -1,7 +1,9 @@
 # Changelog — @seanhogg/builderforce-memory
 
-## Unreleased
+## 2026.10.118
 
+- Use `MambaSession.cpu.complete` or `completeStream` for offline Mamba-1 inference without WebGPU. Supply a trained checkpoint from memory-engine 2026.10.70, the matching tokenizer and the authenticated tenant, project and stream. No checkpoint ships with the package.
+- Pass `cpuReplay` to an existing session or runtime to keep one call local. A mismatched binding fails closed. Omitting the option preserves existing routing.
 - More opt-in ranking options: `stemTerms` (join English word forms), `contextWeight` (find a reply through the message beside it), `speakerBoost` (favour what the person named in the query said) and `fusion: 'relative'` (scale both arms per query).
 - Ranked recall with embeddings no longer builds a vector index for every query: 4 ms instead of 381 ms on 663 facts. `annThreshold` on `MemoryStore` now applies to `recallSimilar` only.
 

@@ -1,6 +1,6 @@
 # Changelog — @seanhogg/builderforce-memory-mcp
 
-## Unreleased
+## 2026.10.118
 
 - **Recall ranks differently by default.** Keyword matching also joins English word forms ("moved", "moving"), and for conversation turns saved as `Ann: ...` recall finds a reply through the message beside it and favours the person the query names. On LoCoMo, recall@5 rose from 0.528 to 0.544. For the 2026.10.117 ranking, pass `ranking: { stemTerms: false, contextWeight: 0, speakerBoost: 1 }`.
 - **Check this if your users mix people up:** a question that names the wrong person now often misses the right message. Pass `ranking: { speakerBoost: 1 }` to turn that signal off.
